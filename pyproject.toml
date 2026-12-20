@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auto-maple"
+version = "0.1.0"
+description = "Auto Maple: a bot that reads the screen and executes user-created routines"
+requires-python = ">=3.8"
+dependencies = [
+    "GitPython",
+    "keyboard",
+    "mss",
+    "numpy",
+    "opencv-python-headless",
+    "Pillow",
+    "pygame",
+    "pywin32",
+    "tensorflow",
+]
+
+[project.optional-dependencies]
+usbloopback = [
+    "usb_loopback @ git+https://github.com/joyfully1265/usb_loopback.git",
+]
+
+[tool.setuptools]
+py-modules = ["main"]
