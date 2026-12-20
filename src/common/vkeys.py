@@ -8,6 +8,21 @@ from src.common import utils
 from ctypes import wintypes
 from random import random
 
+try:
+    from usb_loopback.client.io_interface import (
+        SocketKeySender,
+        SocketMouseSender,
+        VK_TO_HID,
+    )
+except ImportError:
+    SocketKeySender = None
+    SocketMouseSender = None
+    VK_TO_HID = {}
+
+use_socket_sender = SocketKeySender is not None
+use_socket_mouse_sender = SocketMouseSender is not None
+HOST = "192.168.1.132"
+PORT = 9999
 
 user32 = ctypes.WinDLL('user32', use_last_error=True)
 
@@ -170,6 +185,44 @@ def err_check(result, _, args):
 user32.SendInput.errcheck = err_check
 user32.SendInput.argtypes = (wintypes.UINT, LPINPUT, ctypes.c_int)
 
+HID_MAP = {key: VK_TO_HID[vk] for key, vk in KEY_MAP.items() if vk in VK_TO_HID}
+_key_sender = None
+_mouse_sender = None
+_pressed_keys = []
+
+MOUSE_BUTTONS = {'left': 1, 'right': 2}
+
+
+def _sender():
+    global _key_sender
+    if SocketKeySender is None:
+        raise ImportError(
+            "usb_loopback is required for socket key sender; "
+            "install it with: pip install .[usbloopback]"
+        )
+    if _key_sender is None:
+        _key_sender = SocketKeySender(HOST, PORT)
+    return _key_sender
+
+
+def _mouse():
+    global _mouse_sender
+    if SocketMouseSender is None:
+        raise ImportError(
+            "usb_loopback is required for socket mouse sender; "
+            "install it with: pip install .[usbloopback]"
+        )
+    if _mouse_sender is None:
+        _mouse_sender = SocketMouseSender(HOST, PORT)
+    return _mouse_sender
+
+
+def _send_pressed_keys():
+    if _pressed_keys:
+        _sender().send_key_combination(list(_pressed_keys))
+    else:
+        _sender().release_all_keys()
+
 
 #################################
 #           Functions           #
@@ -185,6 +238,10 @@ def key_down(key):
     key = key.lower()
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
+    elif use_socket_sender:
+        if HID_MAP[key] not in _pressed_keys:
+            _pressed_keys.append(HID_MAP[key])
+            _send_pressed_keys()
     else:
         x = Input(type=INPUT_KEYBOARD, ki=KeyboardInput(wVk=KEY_MAP[key]))
         user32.SendInput(1, ctypes.byref(x), ctypes.sizeof(x))
@@ -201,6 +258,10 @@ def key_up(key):
     key = key.lower()
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
+    elif use_socket_sender:
+        if HID_MAP[key] in _pressed_keys:
+            _pressed_keys.remove(HID_MAP[key])
+            _send_pressed_keys()
     else:
         x = Input(type=INPUT_KEYBOARD, ki=KeyboardInput(wVk=KEY_MAP[key], dwFlags=KEYEVENTF_KEYUP))
         user32.SendInput(1, ctypes.byref(x), ctypes.sizeof(x))
@@ -235,6 +296,10 @@ def click(position, button='left'):
 
     if button not in ['left', 'right']:
         print(f"'{button}' is not a valid mouse button.")
+    elif use_socket_mouse_sender:
+        sender = _mouse()
+        sender.move_mouse_absolute(position[0], position[1])
+        sender.click_button(MOUSE_BUTTONS[button])
     else:
         if button == 'left':
             down_event = win32con.MOUSEEVENTF_LEFTDOWN
