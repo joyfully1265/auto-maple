@@ -25,8 +25,7 @@ class Bot(Configurable):
     """A class that interprets and executes user-defined routines."""
 
     DEFAULT_CONFIG = {
-        'Interact': 'y',
-        'Feed pet': '9'
+        'Interact': 'y'
     }
 
     def __init__(self):
@@ -74,18 +73,10 @@ class Bot(Configurable):
 
         self.ready = True
         config.listener.enabled = True
-        last_fed = time.time()
         while True:
             if config.enabled and len(config.routine) > 0:
-                # Buff and feed pets
+                # Buff
                 self.command_book.buff.main()
-                pet_settings = config.gui.settings.pets
-                auto_feed = pet_settings.auto_feed.get()
-                num_pets = pet_settings.num_pets.get()
-                now = time.time()
-                if auto_feed and now - last_fed > 1200 / num_pets:
-                    press(self.config['Feed pet'], 1)
-                    last_fed = now
 
                 # Highlight the current Point
                 config.gui.view.routine.select(config.routine.index)
