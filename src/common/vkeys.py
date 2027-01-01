@@ -189,6 +189,8 @@ HID_MAP = {key: VK_TO_HID[vk] for key, vk in KEY_MAP.items() if vk in VK_TO_HID}
 _key_sender = None
 _mouse_sender = None
 _pressed_keys = []
+_held = set()                   # Key names currently held down through this module
+
 
 MOUSE_BUTTONS = {'left': 1, 'right': 2}
 
@@ -238,7 +240,9 @@ def key_down(key):
     key = key.lower()
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
-    elif use_socket_sender:
+        return
+    _held.add(key)
+    if use_socket_sender:
         if HID_MAP[key] not in _pressed_keys:
             _pressed_keys.append(HID_MAP[key])
             _send_pressed_keys()
@@ -258,13 +262,22 @@ def key_up(key):
     key = key.lower()
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
-    elif use_socket_sender:
+        return
+    _held.discard(key)
+    if use_socket_sender:
         if HID_MAP[key] in _pressed_keys:
             _pressed_keys.remove(HID_MAP[key])
             _send_pressed_keys()
     else:
         x = Input(type=INPUT_KEYBOARD, ki=KeyboardInput(wVk=KEY_MAP[key], dwFlags=KEYEVENTF_KEYUP))
         user32.SendInput(1, ctypes.byref(x), ctypes.sizeof(x))
+
+
+def release_all():
+    """Releases every held key."""
+
+    for key in list(_held):
+        key_up(key)
 
 
 @utils.run_if_enabled

@@ -7,7 +7,7 @@ import inspect
 import importlib
 import traceback
 from os.path import splitext, basename
-from src.common import config, utils
+from src.common import config, utils, vkeys
 from src.detection import detection
 from src.routine import components
 from src.routine.routine import Routine
@@ -28,6 +28,9 @@ class Bot(Configurable):
         'Interact': 'y'
     }
 
+    # How long the player's marker may be missing before the routine waits for it
+    PLAYER_GRACE = 1.0
+
     def __init__(self):
         """Loads a user-defined routine on start up and initializes this Bot's main thread."""
 
@@ -35,6 +38,8 @@ class Bot(Configurable):
         config.bot = self
 
         self.rune_active = False
+        self.player_lost = None         # time.time() when the player's marker went missing
+        self.holding = False            # Whether the routine waits for the player to be found
         self.rune_pos = (0, 0)
         self.rune_closest_pos = (0, 0)      # Location of the Point closest to rune
         self.command_book = None            # CommandBook instance
@@ -75,6 +80,10 @@ class Bot(Configurable):
         config.listener.enabled = True
         while True:
             if config.enabled and len(config.routine) > 0:
+                if not self._player_visible():
+                    time.sleep(0.05)
+                    continue
+
                 # Buff
                 self.command_book.buff.main()
 
@@ -91,6 +100,32 @@ class Bot(Configurable):
                 config.routine.step()
             else:
                 time.sleep(0.01)
+
+    def _player_visible(self):
+        """
+        Returns False while the player's marker has been missing from the minimap for longer
+        than PLAYER_GRACE seconds, so the routine waits instead of acting on a stale
+        position. Releases all keys when it starts waiting, and says when it waits and
+        when it continues.
+        """
+
+        minimap = config.capture.minimap if config.capture else None
+        if minimap and minimap.get('player_found', True):
+            self.player_lost = None
+            if self.holding:
+                self.holding = False
+                print('[~] Player found on the minimap, continuing the routine')
+            return True
+        now = time.time()
+        if self.player_lost is None:
+            self.player_lost = now
+        if now - self.player_lost < Bot.PLAYER_GRACE:
+            return True
+        if not self.holding:
+            self.holding = True
+            vkeys.release_all()
+            print('[!] Player not found on the minimap, holding the routine')
+        return False
 
     @utils.run_if_enabled
     def _solve_rune(self, model):

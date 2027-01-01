@@ -1,0 +1,284 @@
+"""Pure functions that locate the game window, the minimap and the player.
+
+These have no threads or global state, so the capture loop, the movement
+controller and outside tools can all share them.
+"""
+
+import ctypes
+from ctypes import wintypes
+
+import cv2
+import numpy as np
+
+
+# The distance between the top of the minimap and the top of the screen
+MINIMAP_TOP_BORDER = 5
+
+# The thickness of the other three borders of the minimap
+MINIMAP_BOTTOM_BORDER = 9
+
+WINDOW_TITLE = 'MapleStory'
+
+# The top-left and bottom-right corners of the minimap
+MM_TL_TEMPLATE = cv2.imread('assets/minimap_tl_template.png', 0)
+MM_BR_TEMPLATE = cv2.imread('assets/minimap_br_template.png', 0)
+
+MMT_HEIGHT = max(MM_TL_TEMPLATE.shape[0], MM_BR_TEMPLATE.shape[0])
+MMT_WIDTH = max(MM_TL_TEMPLATE.shape[1], MM_BR_TEMPLATE.shape[1])
+
+# The player's symbol on the minimap
+PLAYER_TEMPLATE = cv2.imread('assets/player_template.png', 0)
+PT_HEIGHT, PT_WIDTH = PLAYER_TEMPLATE.shape
+
+PLAYER_THRESHOLD = 0.8
+
+# The same marker in color, and a mask that leaves out its white ring and the map behind its corners
+PLAYER_COLOR_TEMPLATE = cv2.imread('assets/player_template.png')
+_y, _x = np.mgrid[:PT_HEIGHT, :PT_WIDTH]
+PLAYER_MASK = cv2.merge([np.uint8(
+    (_x - (PT_WIDTH - 1) / 2) ** 2 + (_y - (PT_HEIGHT - 1) / 2) ** 2 <= 4.3 ** 2) * 255] * 3)
+
+# The darkest and brightest BGR color of the marker's yellow inside
+PLAYER_YELLOW = (0, 180, 200), (120, 255, 255)
+
+# Normalized match scores below which a bottom-right corner is doubted, and above which
+# another candidate replaces it
+BR_BAD_SCORE = 0.55
+BR_GOOD_SCORE = 0.6
+
+# The gray level from which a pixel can belong to the minimap's white frame
+FRAME_WHITE = 190
+
+_user32 = ctypes.windll.user32
+
+
+def _find_handle(name):
+    """
+    Finds the game window's handle: the window titled NAME (as Auto Maple always did),
+    or else, like cube's window_pos.get_classname, a window class containing NAME.
+    """
+
+    import win32gui
+
+    handle = win32gui.FindWindow(None, name)
+    if handle:
+        return handle
+    classes = []
+
+    def collect(hwnd, _):
+        if win32gui.IsWindowVisible(hwnd):
+            classes.append(win32gui.GetClassName(hwnd))
+
+    win32gui.EnumWindows(collect, None)
+    for cname in classes:
+        if name in cname:
+            handle = win32gui.FindWindow(cname, None)
+            if handle:
+                return handle
+    return None
+
+
+def find_window(name=WINDOW_TITLE):
+    """
+    Finds the game window on screen.
+    :param name:    Text in the window's class name, or its exact title.
+    :return:        (left, top, right, bottom) in physical pixels, or None if not found.
+    """
+
+    handle = _find_handle(name)
+    if not handle:
+        return None
+    rect = wintypes.RECT()
+    _user32.GetWindowRect(handle, ctypes.pointer(rect))
+    left, top = max(0, rect.left), max(0, rect.top)
+    right = max(left + MMT_WIDTH, rect.right)
+    bottom = max(top + MMT_HEIGHT, rect.bottom)
+    return left, top, right, bottom
+
+
+def to_gray(frame):
+    """Converts a BGR or BGRA frame to grayscale."""
+
+    if frame.ndim == 2:
+        return frame
+    if frame.shape[2] == 4:
+        return cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+
+def _check_bottom_right(gray, tl, guess):
+    """
+    TM_CCOEFF favours high-contrast areas, so on some maps it picks a spot in the scenery
+    as the minimap's bottom-right corner. If GUESS barely resembles the corner and there is
+    a clearly better match below and to the right of the top-left corner TL, returns that
+    match. Otherwise returns GUESS unchanged.
+    """
+
+    scores = cv2.matchTemplate(gray, MM_BR_TEMPLATE, cv2.TM_CCOEFF_NORMED)
+    if scores[guess[1], guess[0]] >= BR_BAD_SCORE:
+        return guess
+    region = scores[tl[1]:, tl[0]:]
+    if region.size == 0:
+        return guess
+    _, best, _, loc = cv2.minMaxLoc(region)
+    if best < BR_GOOD_SCORE:
+        return guess
+    return loc[0] + tl[0], loc[1] + tl[1]
+
+
+def _best_corner(gray, template):
+    """
+    Returns the top-left of TEMPLATE's best match in GRAY. TM_CCOEFF alone favours
+    high-contrast spots such as the buff icons, so among the places it rates at least half
+    as high as its best, this picks the one whose normalized score is highest. Flat areas,
+    where the normalized score means nothing, never reach that cut.
+    """
+
+    raw = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF)
+    normed = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
+    normed[raw < 0.5 * raw.max()] = -1
+    _, _, _, loc = cv2.minMaxLoc(normed)
+    return loc
+
+
+def _follow_frame(gray, mm_tl):
+    """
+    Follows the minimap's white frame from its inner top-left corner MM_TL, along the top and
+    the left side. Returns the inner bottom-right corner, or None if the other two sides are not
+    where these end, for example because something covers the frame.
+    """
+
+    white = gray >= FRAME_WHITE
+    left, top = mm_tl
+    start = 3       # The corners are round
+    row, column = white[top - 1, left + start:], white[top + start:, left - 1]
+    if row.all() or column.all():
+        return None
+    right = left + start + int(np.argmin(row))
+    bottom = top + start + int(np.argmin(column))
+    if right - left <= PT_WIDTH or bottom - top <= PT_HEIGHT:
+        return None
+    sides = white[bottom, left + start:right - start], white[top + start:bottom - start, right]
+    if min(side.mean() for side in sides) < 0.9:
+        return None
+    return right, bottom
+
+
+def find_minimap(frame):
+    """
+    Finds the inner area of the minimap using its white frame, or else its corner templates.
+    :param frame:   A BGR frame of the game window.
+    :return:        ((left, top), (right, bottom)) of the minimap inside FRAME.
+    """
+
+    gray = to_gray(frame)
+    tl = _best_corner(gray, MM_TL_TEMPLATE)
+    mm_tl = (tl[0] + MINIMAP_BOTTOM_BORDER, tl[1] + MINIMAP_TOP_BORDER)
+    mm_br = _follow_frame(gray, mm_tl)
+    if mm_br:
+        return mm_tl, mm_br
+
+    result = cv2.matchTemplate(gray, MM_BR_TEMPLATE, cv2.TM_CCOEFF)
+    _, _, _, br_tl = cv2.minMaxLoc(result)
+    br_tl = _check_bottom_right(gray, tl, br_tl)
+    br = (br_tl[0] + MM_BR_TEMPLATE.shape[1], br_tl[1] + MM_BR_TEMPLATE.shape[0])
+
+    mm_br = (
+        max(mm_tl[0] + PT_WIDTH, br[0] - MINIMAP_BOTTOM_BORDER),
+        max(mm_tl[1] + PT_HEIGHT, br[1] - MINIMAP_BOTTOM_BORDER)
+    )
+    return mm_tl, mm_br
+
+
+def crop(frame, rect):
+    """Crops FRAME to RECT, given as ((left, top), (right, bottom))."""
+
+    (left, top), (right, bottom) = rect
+    return frame[top:bottom, left:right]
+
+
+def find_player(minimap, threshold=PLAYER_THRESHOLD):
+    """
+    Finds the player's marker on the minimap.
+    :param minimap:     A BGR crop of the minimap.
+    :param threshold:   The minimum template match score.
+    :return:            The marker's centre in minimap pixels, or None.
+    """
+
+    if PLAYER_TEMPLATE.shape[0] > minimap.shape[0] or PLAYER_TEMPLATE.shape[1] > minimap.shape[1]:
+        return None
+    gray = to_gray(minimap)
+    result = cv2.matchTemplate(gray, PLAYER_TEMPLATE, cv2.TM_CCOEFF_NORMED)
+    _, score, _, loc = cv2.minMaxLoc(result)
+    if score >= threshold:
+        return (int(round(loc[0] + PT_WIDTH / 2)), int(round(loc[1] + PT_HEIGHT / 2)))
+    return _find_player_at_edge(gray, threshold) or _find_player_in_crowd(minimap, threshold)
+
+
+def _find_player_in_crowd(minimap, threshold):
+    """
+    Other markers that touch the player's change what is around it, which lowers the score of
+    the whole square below the threshold although the marker itself is in full view. Compares
+    colors, and only inside the marker. Returns the marker's centre in minimap pixels, or None.
+    """
+
+    # Comparing inside a mask is slow, so only the part of the minimap with yellow in it is
+    minimap = minimap[:, :, :3]
+    left, top, width, height = cv2.boundingRect(cv2.inRange(minimap, *PLAYER_YELLOW))
+    if not width:
+        return None
+    x, y = max(0, left - PT_WIDTH), max(0, top - PT_HEIGHT)
+    area = minimap[y:top + height + PT_HEIGHT, x:left + width + PT_WIDTH]
+    result = cv2.matchTemplate(area, PLAYER_COLOR_TEMPLATE, cv2.TM_CCOEFF_NORMED, mask=PLAYER_MASK)
+    # Flat areas give no number
+    result = np.nan_to_num(result, nan=-1.0, posinf=-1.0, neginf=-1.0)
+    _, score, _, loc = cv2.minMaxLoc(result)
+    if score < threshold:
+        return None
+    return int(round(x + loc[0] + PT_WIDTH / 2)), int(round(y + loc[1] + PT_HEIGHT / 2))
+
+
+# The fewest marker columns that must show for a marker cut off at a wall to count
+PLAYER_MIN_VISIBLE = 5
+
+
+def _find_player_at_edge(gray, threshold):
+    """
+    At the left and right walls the game cuts the player's marker off at the minimap's edge,
+    so the whole template never matches there. Matches the part of the template that is
+    still visible against the strip along each edge. Returns the marker's centre in minimap
+    pixels, which can lie just outside the minimap, or None.
+    """
+
+    width = gray.shape[1]
+    best, centre = threshold, None
+    for visible in range(PLAYER_MIN_VISIBLE, PT_WIDTH):
+        hidden = PT_WIDTH - visible
+        # Right wall: the marker's left part shows in the last VISIBLE columns
+        result = cv2.matchTemplate(gray[:, width - visible:], PLAYER_TEMPLATE[:, :visible],
+                                   cv2.TM_CCOEFF_NORMED)
+        _, score, _, loc = cv2.minMaxLoc(result)
+        if score >= best:
+            best = score
+            centre = (width - visible + PT_WIDTH / 2, loc[1] + PT_HEIGHT / 2)
+        # Left wall: the marker's right part shows in the first VISIBLE columns
+        result = cv2.matchTemplate(gray[:, :visible], PLAYER_TEMPLATE[:, hidden:],
+                                   cv2.TM_CCOEFF_NORMED)
+        _, score, _, loc = cv2.minMaxLoc(result)
+        if score >= best:
+            best = score
+            centre = (PT_WIDTH / 2 - hidden, loc[1] + PT_HEIGHT / 2)
+    if centre is None:
+        return None
+    return int(round(centre[0])), int(round(centre[1]))
+
+
+def to_relative(point, minimap):
+    """
+    Converts minimap pixels to the relative coordinates routines use. Both axes are
+    divided by the minimap width, so x is in [0, 1] and one unit is the same distance
+    on both axes (same as utils.convert_to_relative).
+    """
+
+    width = minimap.shape[1]
+    return point[0] / width, point[1] / width

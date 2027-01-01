@@ -1,38 +1,22 @@
 """A module for tracking useful in-game information."""
 
 import time
-import cv2
 import threading
 import ctypes
-import mss
-import mss.windows
+import traceback
 import numpy as np
-from src.common import config, utils
-from ctypes import wintypes
+from src.common import config, vision
+
 user32 = ctypes.windll.user32
 user32.SetProcessDPIAware()
 
 
-# The distance between the top of the minimap and the top of the screen
-MINIMAP_TOP_BORDER = 5
-
-# The thickness of the other three borders of the minimap
-MINIMAP_BOTTOM_BORDER = 9
-
-# Offset in pixels to adjust for windowed mode
-WINDOWED_OFFSET_TOP = 36
-WINDOWED_OFFSET_LEFT = 10
-
-# The top-left and bottom-right corners of the minimap
-MM_TL_TEMPLATE = cv2.imread('assets/minimap_tl_template.png', 0)
-MM_BR_TEMPLATE = cv2.imread('assets/minimap_br_template.png', 0)
-
-MMT_HEIGHT = max(MM_TL_TEMPLATE.shape[0], MM_BR_TEMPLATE.shape[0])
-MMT_WIDTH = max(MM_TL_TEMPLATE.shape[1], MM_BR_TEMPLATE.shape[1])
-
-# The player's symbol on the minimap
-PLAYER_TEMPLATE = cv2.imread('assets/player_template.png', 0)
-PT_HEIGHT, PT_WIDTH = PLAYER_TEMPLATE.shape
+# Kept for code that imported these from here
+MINIMAP_TOP_BORDER = vision.MINIMAP_TOP_BORDER
+MINIMAP_BOTTOM_BORDER = vision.MINIMAP_BOTTOM_BORDER
+MMT_HEIGHT, MMT_WIDTH = vision.MMT_HEIGHT, vision.MMT_WIDTH
+PLAYER_TEMPLATE = vision.PLAYER_TEMPLATE
+PT_HEIGHT, PT_WIDTH = vision.PT_HEIGHT, vision.PT_WIDTH
 
 
 class Capture:
@@ -51,13 +35,9 @@ class Capture:
         self.minimap = {}
         self.minimap_ratio = 1
         self.minimap_sample = None
+        self.minimap_rect = None  # ((left, top), (right, bottom)) inside the window
         self.sct = None
-        self.window = {
-            'left': 0,
-            'top': 0,
-            'width': 1366,
-            'height': 768
-        }
+        self.window = {"left": 0, "top": 0, "width": 1366, "height": 768}
 
         self.ready = False
         self.calibrated = False
@@ -70,77 +50,109 @@ class Capture:
         print('\n[~] Started video capture')
         self.thread.start()
 
+    def _update_window(self):
+        """Finds the game window and points the capture at it. Returns False if not found."""
+
+        rect = vision.find_window()
+        if rect is None:
+            return False
+        self.window["left"] = rect[0]
+        self.window["top"] = rect[1]
+        self.window["width"] = rect[2] - rect[0]
+        self.window["height"] = rect[3] - rect[1]
+        return True
+
     def _main(self):
         """Constantly monitors the player's position and in-game events."""
 
+        import mss
+        import mss.windows
+
         mss.windows.CAPTUREBLT = 0
+        self.sct = mss.mss()
+
+        warned = False
         while True:
             # Calibrate screen capture
-            handle = user32.FindWindowW(None, 'MapleStory')
-            rect = wintypes.RECT()
-            user32.GetWindowRect(handle, ctypes.pointer(rect))
-            rect = (rect.left, rect.top, rect.right, rect.bottom)
-            rect = tuple(max(0, x) for x in rect)
-
-            self.window['left'] = rect[0]
-            self.window['top'] = rect[1]
-            self.window['width'] = max(rect[2] - rect[0], MMT_WIDTH)
-            self.window['height'] = max(rect[3] - rect[1], MMT_HEIGHT)
+            if not self._update_window():
+                if not warned:
+                    print(
+                        f"[!] Window '{vision.WINDOW_TITLE}' not found, waiting for it"
+                    )
+                    warned = True
+                time.sleep(1)
+                continue
+            warned = False
 
             # Calibrate by finding the top-left and bottom-right corners of the minimap
-            with mss.mss() as self.sct:
-                self.frame = self.screenshot()
+            self.frame = self.screenshot()
             if self.frame is None:
                 continue
-            tl, _ = utils.single_match(self.frame, MM_TL_TEMPLATE)
-            _, br = utils.single_match(self.frame, MM_BR_TEMPLATE)
-            mm_tl = (
-                tl[0] + MINIMAP_BOTTOM_BORDER,
-                tl[1] + MINIMAP_TOP_BORDER
-            )
-            mm_br = (
-                max(mm_tl[0] + PT_WIDTH, br[0] - MINIMAP_BOTTOM_BORDER),
-                max(mm_tl[1] + PT_HEIGHT, br[1] - MINIMAP_BOTTOM_BORDER)
-            )
+            minimap_rect = self._find_minimap()
+            if minimap_rect is None:
+                print("[!] Minimap not found, retrying")
+                time.sleep(1)
+                continue
+            mm_tl, mm_br = minimap_rect
+            self.minimap_rect = minimap_rect
             self.minimap_ratio = (mm_br[0] - mm_tl[0]) / (mm_br[1] - mm_tl[1])
-            self.minimap_sample = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]]
+            self.minimap_sample = self.frame[mm_tl[1] : mm_br[1], mm_tl[0] : mm_br[0]]
             self.calibrated = True
 
-            with mss.mss() as self.sct:
-                while True:
-                    if not self.calibrated:
-                        break
-
-                    # Take screenshot
-                    self.frame = self.screenshot()
-                    if self.frame is None:
-                        continue
-
-                    # Crop the frame to only show the minimap
-                    minimap = self.frame[mm_tl[1]:mm_br[1], mm_tl[0]:mm_br[0]]
-
-                    # Determine the player's position
-                    player = utils.multi_match(minimap, PLAYER_TEMPLATE, threshold=0.8)
-                    if player:
-                        config.player_pos = utils.convert_to_relative(player[0], minimap)
-
-                    # Package display information to be polled by GUI
-                    self.minimap = {
-                        'minimap': minimap,
-                        'rune_active': config.bot.rune_active,
-                        'rune_pos': config.bot.rune_pos,
-                        'path': config.path,
-                        'player_pos': config.player_pos
-                    }
-
-                    if not self.ready:
-                        self.ready = True
+            while self.calibrated:
+                # Take screenshot
+                frame = self.screenshot()
+                if frame is None:
                     time.sleep(0.001)
+                    continue
+                self.frame = frame
+
+                # Crop the frame to only show the minimap
+                minimap = vision.crop(frame, self.minimap_rect)
+
+                # Determine the player's position
+                player = vision.find_player(minimap)
+                if player:
+                    config.player_pos = vision.to_relative(player, minimap)
+
+                # Package display information to be polled by GUI
+                self.minimap = {
+                    "minimap": minimap,
+                    "rune_active": config.bot.rune_active if config.bot else False,
+                    "rune_pos": config.bot.rune_pos if config.bot else (0, 0),
+                    "path": config.path,
+                    "player_pos": config.player_pos,
+                    "player_found": player is not None,
+                }
+
+                if not self.ready:
+                    self.ready = True
+                time.sleep(0.001)
+
+    def _find_minimap(self):
+        """Returns ((left, top), (right, bottom)) of the minimap in the newest frame, or None."""
+
+        mm_tl, mm_br = vision.find_minimap(self.frame)
+        if (
+            mm_br[0] - mm_tl[0] <= vision.PT_WIDTH
+            or mm_br[1] - mm_tl[1] <= vision.PT_HEIGHT
+        ):
+            return None  # The corners were matched out of order: it is hidden or covered
+        return mm_tl, mm_br
 
     def screenshot(self, delay=1):
+        """
+        Returns the latest frame of the game window in BGR, or None.
+        :param delay:   Seconds to back off after a capture error.
+        """
+
         try:
             return np.array(self.sct.grab(self.window))
-        except mss.exception.ScreenShotError:
-            print(f'\n[!] Error while taking screenshot, retrying in {delay} second'
-                  + ('s' if delay != 1 else ''))
+        except Exception:
+            print(
+                f"[!] Error while taking screenshot, retrying in {delay} second"
+                + ("s" if delay != 1 else "")
+            )
+            traceback.print_exc()
             time.sleep(delay)
+            return None
