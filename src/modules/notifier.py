@@ -105,10 +105,13 @@ class Notifier:
     def _alert(self, name, volume=0.75):
         """
         Plays an alert to notify user of a dangerous event. Stops the alert
-        once the key bound to 'Start/stop' is pressed.
+        once the key bound to 'Start/stop' is pressed. Without the alarm sound (Settings tab), there
+        is nothing to stop, so the bot can be started again at once.
         """
 
         config.enabled = False
+        if not config.alarm_sound:
+            return
         config.listener.enabled = False
         self.mixer.load(get_alert_path(name))
         self.mixer.set_volume(volume)

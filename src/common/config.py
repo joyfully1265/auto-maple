@@ -22,6 +22,13 @@ started_at = None
 # Represents the current shortest path that the bot is taking
 path = []
 
+# Press the potion key when HP is at or below this percentage, or None: do not (Settings tab)
+potion_threshold = None
+
+
+# Whether the notifier plays the siren in dangerous events (Settings tab)
+alarm_sound = True
+
 
 #############################
 #       Shared Modules      #

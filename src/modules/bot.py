@@ -7,7 +7,7 @@ import inspect
 import importlib
 import traceback
 from os.path import splitext, basename
-from src.common import config, utils, vkeys
+from src.common import config, utils, vision, vkeys
 from src.detection import detection
 from src.routine import components
 from src.routine.routine import MainRoutine
@@ -26,8 +26,16 @@ class Bot(Configurable):
 
     DEFAULT_CONFIG = {
         'Interact': 'y',
-        'Jump': 'space'
+        'Jump': 'space',
+        'Potion': ''
     }
+
+    # Seconds until a potion can be used again
+    POTION_COOLDOWN = 10
+
+    # A potion worked if HP rose by this many percent, or was not seen low for this many seconds
+    POTION_RISE = 5
+    POTION_UNSEEN = 0.5
 
     # How long the player's marker may be missing before the routine waits for it
     PLAYER_GRACE = 1.0
@@ -66,6 +74,46 @@ class Bot(Configurable):
 
         print('[~] Started main bot loop')
         self.thread.start()
+        threading.Thread(target=self._use_potions, daemon=True).start()
+
+    def _use_potions(self):
+        """
+        Presses the potion key while HP is at or below the threshold of the Settings tab, about
+        every 100 ms until HP rises, and then not again before the cooldown is over. The cooldown
+        counts from the first press. Has its own thread, as commands can take seconds.
+        """
+
+        ready_at = 0
+        first_press = lowest = last_low = None      # Set while a potion has not worked yet
+        while True:
+            time.sleep(0.05)
+            key, threshold = self.config['Potion'], config.potion_threshold
+            if not config.enabled or not key or threshold is None:
+                first_press = None
+                continue
+            if time.time() < ready_at:
+                continue
+            frame = config.capture.frame
+            hp = vision.read_hp(frame) if frame is not None else None
+            now = time.time()
+
+            if first_press is not None:
+                # HP cannot be read when it is nearly full, but also when something covers it
+                if hp is None:
+                    worked = now - last_low >= self.POTION_UNSEEN
+                else:
+                    worked = hp >= lowest + self.POTION_RISE
+                    lowest, last_low = min(lowest, hp), now
+                if worked:
+                    ready_at = first_press + self.POTION_COOLDOWN
+                    first_press = None
+                    continue
+
+            if hp is not None and hp <= threshold:
+                if first_press is None:
+                    print(f'[~] HP is at {hp:.0f}%, using a potion')
+                    first_press, lowest, last_low = now, hp, now
+                vkeys.press(key, 1, up_time=0)      # The sleep above is the rest of the 100 ms
 
     def _main(self):
         """

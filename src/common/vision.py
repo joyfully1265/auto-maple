@@ -41,6 +41,23 @@ PLAYER_MASK = cv2.merge([np.uint8(
 # The darkest and brightest BGR color of the marker's yellow inside
 PLAYER_YELLOW = (0, 180, 200), (120, 255, 255)
 
+# The size of the game window that the positions of the timer and the HP bar below are for
+UI_WIDTH, UI_HEIGHT = 1024, 768
+
+# The thickness of the window's left border and title bar, if it has them
+WINDOW_LEFT, WINDOW_TOP = 8, 31
+
+# The rows of the HP bar just below its numbers, as (left, top, right, bottom). The key slots can
+# cover its right end, from about 75%
+HP_BOX = (416, 725, 616, 728)
+
+# How much a column of the filled part differs between its strongest and weakest color, and how
+# much brighter the edge at the end of that part is, in green, and how red it is at least. Most
+# things that cover the bar have no such edge
+HP_COLOR = 60
+HP_EDGE = 25
+HP_EDGE_RED = 215
+
 # Normalized match scores below which a bottom-right corner is doubted, and above which
 # another candidate replaces it
 BR_BAD_SCORE = 0.55
@@ -271,6 +288,66 @@ def _find_player_at_edge(gray, threshold):
     if centre is None:
         return None
     return int(round(centre[0])), int(round(centre[1]))
+
+
+def game_area(frame):
+    """
+    Returns where the game is in FRAME, as (left, top, width, height), which is without the title
+    bar and the borders if the window has them.
+    """
+
+    height, width = frame.shape[:2]
+    if 0 < height - UI_HEIGHT <= 2 * WINDOW_TOP:
+        return WINDOW_LEFT, WINDOW_TOP, UI_WIDTH, UI_HEIGHT
+    return 0, 0, width, height
+
+
+def _ui_areas(frame, box):
+    """
+    Yields the areas of FRAME where BOX of a 1024x768 game window can be. In a stretched window
+    everything is at the same ratio of its width and height. With a higher resolution set in the
+    game, the timer and the HP bar keep their size, and their distance from the middle and from
+    the top or the bottom of the window. A window with a title bar has the game inside its borders.
+    """
+
+    height, width = frame.shape[:2]
+    left, top, right, bottom = box
+    game_left, game_top, _, _ = game_area(frame)
+    if game_top:
+        yield frame[game_top + top:game_top + bottom, game_left + left:game_left + right, :3]
+    x, y = width / UI_WIDTH, height / UI_HEIGHT
+    yield frame[round(top * y):round(bottom * y), round(left * x):round(right * x), :3]
+    if (width, height) != (UI_WIDTH, UI_HEIGHT):
+        x = (width - UI_WIDTH) // 2
+        y = height - UI_HEIGHT if top > UI_HEIGHT / 2 else 0
+        if x + left >= 0 and y + top >= 0:
+            yield frame[y + top:y + bottom, x + left:x + right, :3]
+
+
+def read_hp(frame):
+    """
+    Reads the character's HP from how far its bar is filled.
+    :param frame:   A BGR frame of the game window.
+    :return:        The HP in percent, or None if the bar is full or something covers its end.
+    """
+
+    for area in _ui_areas(frame, HP_BOX):
+        columns = area.mean(axis=0)
+        scale = len(columns) / (HP_BOX[2] - HP_BOX[0])
+        near, far = max(3, round(4 * scale)), max(6, round(7 * scale))
+        filled = columns.max(axis=1) - columns.min(axis=1) >= HP_COLOR
+        filled[:near] = filled[near]    # The bar has a round corner
+        if not filled[0]:
+            continue        # The bar is not here
+        end = int(np.argmin(filled))
+        if end <= far + 1:      # 0 if all are filled
+            return None
+        edge = columns[end - near // 2:end + 1]
+        edge = edge[edge[:, 2] >= HP_EDGE_RED, 1]
+        if len(edge) and edge.max() - columns[end - far:end - near + 1, 1].mean() >= HP_EDGE:
+            return 100 * end / len(columns)
+        return None
+    return None
 
 
 def to_relative(point, minimap):

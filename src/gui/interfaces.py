@@ -27,12 +27,30 @@ class Tab(Frame):
         parent.add(self, text=name)
 
 
+class KeyEntry(tk.Entry):
+    """Shows the key in VARIABLE, and calls ON_KEY with the name of each key that is pressed."""
+
+    def __init__(self, parent, variable, on_key, **kwargs):
+        def validate(d):
+            """Blocks user insertion, but allows StringVar set()."""
+
+            return d == '-1'
+
+        super().__init__(parent, textvariable=variable, validate='key',
+                         validatecommand=(parent.register(validate), '%d'),
+                         takefocus=False, **kwargs)
+        self.bind('<KeyPress>', lambda _: on_key(kb.read_key()))
+
+
 class KeyBindings(LabelFrame):
-    def __init__(self, parent, label, target, **kwargs):
+    """Lets the user edit the key bindings of TARGET, except for the actions in HIDDEN."""
+
+    def __init__(self, parent, label, target, hidden=(), **kwargs):
         super().__init__(parent, label, **kwargs)
         if target is not None:
             assert isinstance(target, Configurable)
         self.target = target
+        self.hidden = hidden
         self.long = False
 
         self.displays = {}          # Holds each action's display variable
@@ -83,6 +101,8 @@ class KeyBindings(LabelFrame):
             self.contents.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=5, pady=5)
 
         for action, key in self.target.config.items():
+            if action in self.hidden:
+                continue
             self.forward[action] = key
             self.backward[key] = action
             self.create_entry(action, key)
@@ -146,8 +166,7 @@ class KeyBindings(LabelFrame):
         label.insert(0, action)
         label.config(state=tk.DISABLED)
 
-        def on_key_press(_):
-            k = kb.read_key()
+        def on_key(k):
             if action != self.prev_a:
                 self.prev_k = ''
                 self.prev_a = action
@@ -163,19 +182,7 @@ class KeyBindings(LabelFrame):
                 self.backward[k] = action
                 self.prev_k = k
 
-        def validate(d):
-            """Blocks user insertion, but allows StringVar set()."""
-
-            if d == '-1':
-                return True
-            return False
-
-        reg = (self.register(validate), '%d')
-        entry = tk.Entry(row, textvariable=display_var,
-                         validate='key', validatecommand=reg,
-                         takefocus=False)
-        entry.bind('<KeyPress>', on_key_press)
-        entry.grid(row=0, column=1, sticky=tk.EW)
+        KeyEntry(row, display_var, on_key).grid(row=0, column=1, sticky=tk.EW)
 
     def create_disabled_entry(self):
         row = Frame(self.contents, highlightthickness=0)
