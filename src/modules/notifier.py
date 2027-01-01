@@ -1,6 +1,6 @@
 """A module for detecting and notifying the user of dangerous in-game events."""
 
-from src.common import config, utils
+from src.common import config, log, utils
 import time
 import os
 import cv2
@@ -68,13 +68,13 @@ class Notifier:
                 # Check for unexpected black screen
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                 if np.count_nonzero(gray < 15) / height / width > self.room_change_threshold:
-                    self._alert('siren')
+                    self._alert('siren', 'unexpected black screen')
 
                 # Check for elite warning
                 elite_frame = frame[height // 4:3 * height // 4, width // 4:3 * width // 4]
                 elite = utils.multi_match(elite_frame, ELITE_TEMPLATE, threshold=0.9)
                 if len(elite) > 0:
-                    self._alert('siren')
+                    self._alert('siren', 'elite monster')
 
                 # Check for other players entering the map
                 filtered = utils.filter_color(minimap, OTHER_RANGES)
@@ -99,17 +99,18 @@ class Notifier:
                         self._ping('rune_appeared', volume=0.75)
                 elif now - rune_start_time > self.rune_alert_delay:     # Alert if rune hasn't been solved
                     config.bot.rune_active = False
-                    self._alert('siren')
+                    self._alert('siren', f'rune not solved for {self.rune_alert_delay} s')
             time.sleep(0.05)
 
-    def _alert(self, name, volume=0.75):
+    def _alert(self, name, reason, volume=0.75):
         """
-        Plays an alert to notify user of a dangerous event. Stops the alert
+        Plays an alert to notify user of a dangerous event, REASON in the log. Stops the alert
         once the key bound to 'Start/stop' is pressed. Without the alarm sound (Settings tab), there
         is nothing to stop, so the bot can be started again at once.
         """
 
         config.enabled = False
+        log.stopped(reason)
         if not config.alarm_sound:
             return
         config.listener.enabled = False

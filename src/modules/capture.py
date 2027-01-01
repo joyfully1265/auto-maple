@@ -6,7 +6,7 @@ import ctypes
 import traceback
 from collections import namedtuple
 import numpy as np
-from src.common import config, vision
+from src.common import config, log, vision
 
 user32 = ctypes.windll.user32
 user32.SetProcessDPIAware()
@@ -40,6 +40,7 @@ class Capture:
         self.minimap = {}
         self.snapshot = Snapshot(0, 0, config.player_pos, False)
         self.snapshot_published = threading.Condition()
+        self.lost_at = None  # When the player's marker went missing, or None if it is there
         self.moved_at = 0  # When the player was last seen to have moved, as in time.time()
         self.minimap_ratio = 1
         self.minimap_sample = None
@@ -81,6 +82,18 @@ class Capture:
                 self.snapshot.number + 1, self.frame_time, position, found
             )
             self.snapshot_published.notify_all()
+        self._log_player(position, found)
+
+    def _log_player(self, position, found):
+        """Adds to the log when the player's marker goes missing from the minimap, and when it is back."""
+
+        if not found and self.lost_at is None:
+            self.lost_at = self.frame_time
+            log.decision("MINIMAP", "player not found, last at {}", position)
+        elif found and self.lost_at is not None:
+            log.decision("MINIMAP", "player found at {} after {:.2f} s",
+                         position, self.frame_time - self.lost_at)
+            self.lost_at = None
 
     def wait_for_snapshot(self, seen, timeout=0.01):
         """Returns the newest snapshot, as soon as it is newer than SEEN or after TIMEOUT seconds."""

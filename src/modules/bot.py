@@ -7,7 +7,7 @@ import inspect
 import importlib
 import traceback
 from os.path import splitext, basename
-from src.common import config, utils, vision, vkeys
+from src.common import config, log, utils, vision, vkeys
 from src.detection import detection
 from src.routine import components
 from src.routine.routine import MainRoutine
@@ -137,7 +137,9 @@ class Bot(Configurable):
                 self.command_book.buff.main()
 
                 # A Routine or a Point whose interval is over goes first
-                config.routine.hop_in()
+                due = config.routine.hop_in()
+                if due is not None:
+                    log.decision('BOT', 'interval over: {}', str(due).strip())
 
                 # Highlight the current step
                 config.gui.view.progress = config.routine.progress() or config.gui.view.progress
@@ -152,6 +154,7 @@ class Bot(Configurable):
                 element.execute()
                 config.routine.step()
             else:
+                log.save_when_idle()
                 time.sleep(0.01)
 
     def _player_visible(self):

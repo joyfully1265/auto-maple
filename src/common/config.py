@@ -6,6 +6,9 @@
 #########################
 RESOURCES_DIR = 'resources'
 
+# Where recordings to find out afterwards what went wrong are saved, next to the project folder
+DEBUG_DIR = '../debug'
+
 
 #################################
 #       Global Variables        #

@@ -1,13 +1,14 @@
 """The routine that is loaded: its steps, its file, its layout and what of it is running."""
 
-from src.common import config, settings, utils
+from src.common import config, log, settings, utils
 import csv
 import math
 import random
 import time
 from collections import namedtuple
 from os.path import splitext, basename
-from src.routine.components import Point, Label, Goto, Setting, Routine, Branch, Command, SYMBOLS, FREE
+from src.routine.components import Point, Label, Goto, Setting, Routine, Branch, Command, SYMBOLS, \
+    FREE, log_timers_start, log_timers_end
 from src.routine.layout import Layout
 
 
@@ -63,7 +64,8 @@ class Run:
         self.ahead = ahead
         self.index = 0          # Of the current step, or None if that was deleted
         self.repeats = point is None and routine.duration > 0
-        self.limit = min(limit, time.time() + routine.duration) if self.repeats else limit
+        self.started_at = time.time()
+        self.limit = min(limit, self.started_at + routine.duration) if self.repeats else limit
         self.entered = False
         self.order = None       # Only a Routine with a lower order can interrupt this one
         self.timed = None       # The Routine whose interval goes on when this ends
@@ -444,6 +446,7 @@ class MainRoutine(Routine):
                 run.index = -1          # step() goes on to the first one
                 if routine.interval:
                     run.timed, run.order = routine, (len(self.runs) - 1, parent.index)
+                self._log_start(run)
                 self.runs.append(run)
                 return
         time.sleep(0.01)                # Or a routine with only this Branch would never rest
@@ -513,6 +516,7 @@ class MainRoutine(Routine):
                         and not self._is_running(routine) and all(order < other for other in orders):
                     run = Run(routine, limit=parent.limit, ahead=True)
                     run.timed, run.order = routine, order
+                    self._log_start(run)
                     self._start_ahead(run, n, i)
                     return routine
         return None
@@ -570,10 +574,18 @@ class MainRoutine(Routine):
         origins = tuple(run.origin for run in self.runs if run.origin is not None)
         return Progress(component, self.runs[-1].routine, origins)
 
+    @staticmethod
+    def _log_start(run):
+        late = None if run.routine.due_at is None else run.started_at - run.routine.due_at
+        log_timers_start(run.routine, run.routine.name, late)
+
     def _end_run(self):
         """Ends the innermost run."""
 
         run = self.runs.pop()
+        if run.timed is not None or run.repeats:
+            routine = run.timed or run.routine      # A Goto can have changed run.routine
+            log_timers_end(routine, routine.name, time.time() - run.started_at)
         if run.timed is not None:
             run.timed.finish()
         for key, value in run.settings.items():
@@ -664,6 +676,7 @@ class MainRoutine(Routine):
 
         utils.print_separator()
         print('[~] Restarting the routine from the top.')
+        log.timer('ROUTINE', 'restarts, so all intervals and durations start over')
         self._start_over()
         settings.reset()
         for c in self.sequence:

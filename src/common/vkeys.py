@@ -4,7 +4,7 @@ import ctypes
 import time
 import win32con
 import win32api
-from src.common import utils
+from src.common import log, utils
 from ctypes import wintypes
 from random import random
 
@@ -241,6 +241,7 @@ def key_down(key):
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
         return
+    repeated = key in _held
     _held.add(key)
     if use_socket_sender:
         if HID_MAP[key] not in _pressed_keys:
@@ -249,6 +250,8 @@ def key_down(key):
     else:
         x = Input(type=INPUT_KEYBOARD, ki=KeyboardInput(wVk=KEY_MAP[key]))
         user32.SendInput(1, ctypes.byref(x), ctypes.sizeof(x))
+    if not repeated:
+        log.key(key, '+')
 
 
 def key_up(key):
@@ -263,6 +266,7 @@ def key_up(key):
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
         return
+    held = key in _held
     _held.discard(key)
     if use_socket_sender:
         if HID_MAP[key] in _pressed_keys:
@@ -271,6 +275,8 @@ def key_up(key):
     else:
         x = Input(type=INPUT_KEYBOARD, ki=KeyboardInput(wVk=KEY_MAP[key], dwFlags=KEYEVENTF_KEYUP))
         user32.SendInput(1, ctypes.byref(x), ctypes.sizeof(x))
+    if held:
+        log.key(key, '-')
 
 
 def release_all():

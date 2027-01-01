@@ -4,8 +4,8 @@ import time
 import threading
 import tkinter as tk
 from tkinter import ttk
-from src.common import config, settings
-from src.gui import View, Settings
+from src.common import config, log, settings
+from src.gui import View, Settings, Log
 
 
 class GUI:
@@ -26,6 +26,8 @@ class GUI:
 
         self.view = View(self.navigation)
         self.settings = Settings(self.navigation)
+        if log.on:
+            self.log = Log(self.navigation)
 
         self.navigation.pack(expand=True, fill="both")
         self.navigation.bind("<<NotebookTabChanged>>", self._change_tab)

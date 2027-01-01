@@ -3,7 +3,7 @@
 import math
 import re
 import time
-from src.common import config, settings, utils
+from src.common import config, log, settings, utils
 from src.common.vkeys import key_down, key_up, press
 
 
@@ -75,26 +75,33 @@ class Point(Component):
             self.commands = []
             self.finished_at = None     # When a Point with an interval last finished
             self.ends_at = None         # Until when it repeats, or None if it is not repeating
+            self.started_at = None      # When it started, for the log, or None if it is not running
             self.waiting = True         # Whether its turn is still to come
 
     def main(self):
         """Executes the set of actions associated with this Point, once."""
 
         self.waiting = False        # From now on, it can also execute ahead of its turn
+        late = None
         if self.ends_at is not None:
             self.counter = 0        # Another round
             time.sleep(0.01)        # Or a Point without commands would never rest
-        elif self.overdue() is not None:
+        elif (late := self.overdue()) is not None:
             self.counter = 0        # Ahead of its turn, so the iterations count from here
         elif self.interval and self.frequency == 1:
             time.sleep(0.01)        # Or a routine with only such Points would never rest
             return
         if self.counter == 0:
+            if self.ends_at is None:
+                self.started_at = time.time()
+                log_timers_start(self, self.location, late)
             if self.duration and self.ends_at is None:
                 self.ends_at = time.time() + self.duration
+            log.decision('ROUTINE', 'go to {}', self.location)
             move = config.bot.command_book['move']
             move(*self.location).execute()
             if self.adjust:
+                log.decision('ROUTINE', 'adjust to {}', self.location)
                 adjust = config.bot.command_book['adjust']      # TODO: adjust using step('up')?
                 adjust(*self.location).execute()
             for command in self.commands:
@@ -111,6 +118,9 @@ class Point(Component):
         if self.ends_at is not None and time.time() < min(self.ends_at, limit):
             return True
         self.ends_at = None
+        if self.started_at is not None:
+            log_timers_end(self, self.location, time.time() - self.started_at)
+            self.started_at = None
         return False
 
     def overdue(self):
@@ -133,7 +143,7 @@ class Point(Component):
         """Makes this Point start over, as if the routine had just been loaded."""
 
         self.counter = int(settings.validate_boolean(str(self.kwargs.get('skip', 'False'))))
-        self.finished_at = self.ends_at = None
+        self.finished_at = self.ends_at = self.started_at = None
         self.waiting = True
 
     @utils.run_if_enabled
@@ -170,6 +180,34 @@ def describe_times(component):
 
     times = (('Interval', component.interval), ('Duration', component.duration))
     return [f'{name}: {seconds:g} s' for name, seconds in times if seconds]
+
+
+def log_timers_start(component, name, late):
+    """
+    Logs that COMPONENT, a Routine or a Point, starts, if it has an interval or a duration.
+    :param name:    What to call it.
+    :param late:    How many seconds ago its interval was over, or None or infinite if it starts
+                    at its own turn.
+    """
+
+    if component.interval:
+        if late is None or late == math.inf:
+            log.timer('INTERVAL', '{} starts at its turn', name)
+        else:
+            log.timer('INTERVAL', '{} starts, {:.1f} s after its {:g} s were over', name, late,
+                      component.interval)
+    if component.duration:
+        log.timer('DURATION', '{} starts, for {:g} s', name, component.duration)
+
+
+def log_timers_end(component, name, seconds):
+    """Logs that COMPONENT, a Routine or a Point called NAME, ends after SECONDS seconds, as above."""
+
+    if component.duration:
+        log.timer('DURATION', '{} ends after {:.1f} of {:g} s', name, seconds, component.duration)
+    if component.interval:
+        log.timer('INTERVAL', '{} is done after {:.1f} s, due again in {:g} s', name, seconds,
+                  component.interval)
 
 
 class Label(Component):
@@ -524,9 +562,23 @@ def stand(can_slide=False):
 class Command(Component):
     id = 'Command Superclass'
 
+    # Whether the log shows that this command starts. Moves log each of their steps instead
+    logged = True
+
     def __init__(self, *args):
         super().__init__(*args)
         self.id = self.__class__.__name__
+
+    @utils.run_if_enabled
+    def execute(self):
+        details = [self.kwargs.get(key) for key in ('type', 'direction')]
+        details = [d for d in details if d and d != 'none']
+        if self.logged:
+            shared = type(self).__module__ == __name__
+            tag = 'ROUTINE' if shared else config.bot.command_book.name.upper()
+            name = details if self.kwargs.get('type') else [self.id] + details
+            log.decision(tag, '{} {}', config.player_pos, ' '.join(name))
+        self.main()
 
     def __str__(self):
         variables = self.__dict__
@@ -550,11 +602,21 @@ class FreeCommand(Command):
 class Move(PointCommand):
     """Moves to a given position using the shortest path based on the current Layout."""
 
+    logged = False
+
     def __init__(self, x, y, max_steps=15):
         super().__init__(locals())
         self.target = (float(x), float(y))
         self.max_steps = settings.validate_nonnegative_int(max_steps)
         self.prev_direction = ''
+
+    @staticmethod
+    def _log_step(direction):
+        """Logs a step, unless the command book does that itself, which knows more about it."""
+
+        book = config.bot.command_book
+        if not getattr(book.module, 'LOGS_MOVES', False):
+            log.move(book.name.upper(), direction)
 
     def _new_direction(self, new):
         key_down(new)
@@ -579,6 +641,7 @@ class Move(PointCommand):
                             key = 'left'
                         else:
                             key = 'right'
+                        self._log_step(key)
                         self._new_direction(key)
                         step(key, point)
                         if settings.record_layout:
@@ -593,6 +656,7 @@ class Move(PointCommand):
                             key = 'up'
                         else:
                             key = 'down'
+                        self._log_step(key)
                         self._new_direction(key)
                         step(key, point)
                         if settings.record_layout:
@@ -607,6 +671,8 @@ class Move(PointCommand):
 
 class Adjust(PointCommand):
     """Fine-tunes player position using small movements."""
+
+    logged = False
 
     def __init__(self, x, y, max_steps=5):
         super().__init__(locals())

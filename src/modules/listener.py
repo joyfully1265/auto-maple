@@ -5,7 +5,7 @@ import threading
 import winsound
 import keyboard as kb
 from src.common.interfaces import Configurable
-from src.common import config, utils
+from src.common import config, log, utils
 
 
 class Listener(Configurable):
@@ -50,8 +50,11 @@ class Listener(Configurable):
             time.sleep(0.01)
 
     @staticmethod
-    def toggle_enabled():
-        """Resumes or pauses the current routine. Plays a sound to notify the user."""
+    def toggle_enabled(reason='Start/stop was pressed'):
+        """
+        Resumes or pauses the current routine. Plays a sound to notify the user.
+        :param reason:  Why it is paused, for the log.
+        """
 
         config.bot.rune_active = False
 
@@ -60,6 +63,8 @@ class Listener(Configurable):
             config.started_at = time.time()
 
         config.enabled = not config.enabled
+        if not config.enabled:
+            log.stopped(reason)
         utils.print_state()
 
         if config.enabled:
