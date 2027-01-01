@@ -25,7 +25,8 @@ class Bot(Configurable):
     """A class that interprets and executes user-defined routines."""
 
     DEFAULT_CONFIG = {
-        'Interact': 'y'
+        'Interact': 'y',
+        'Jump': 'space'
     }
 
     # How long the player's marker may be missing before the routine waits for it

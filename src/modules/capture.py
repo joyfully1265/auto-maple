@@ -4,6 +4,7 @@ import time
 import threading
 import ctypes
 import traceback
+from collections import namedtuple
 import numpy as np
 from src.common import config, vision
 
@@ -17,6 +18,9 @@ MINIMAP_BOTTOM_BORDER = vision.MINIMAP_BOTTOM_BORDER
 MMT_HEIGHT, MMT_WIDTH = vision.MMT_HEIGHT, vision.MMT_WIDTH
 PLAYER_TEMPLATE = vision.PLAYER_TEMPLATE
 PT_HEIGHT, PT_WIDTH = vision.PT_HEIGHT, vision.PT_WIDTH
+
+
+Snapshot = namedtuple("Snapshot", ("number", "time", "position", "found"))
 
 
 class Capture:
@@ -34,6 +38,9 @@ class Capture:
         self.frame = None
         self.frame_time = 0  # time.time() when self.frame was taken
         self.minimap = {}
+        self.snapshot = Snapshot(0, 0, config.player_pos, False)
+        self.snapshot_published = threading.Condition()
+        self.moved_at = 0  # When the player was last seen to have moved, as in time.time()
         self.minimap_ratio = 1
         self.minimap_sample = None
         self.minimap_rect = None  # ((left, top), (right, bottom)) inside the window
@@ -62,6 +69,27 @@ class Capture:
         self.window["width"] = rect[2] - rect[0]
         self.window["height"] = rect[3] - rect[1]
         return True
+
+    def publish(self, position, found):
+        """Tells the bot where the player is in the newest frame, and wakes it if it waits for that."""
+
+        with self.snapshot_published:
+            if position != config.player_pos:
+                self.moved_at = self.frame_time
+                config.player_pos = position
+            self.snapshot = Snapshot(
+                self.snapshot.number + 1, self.frame_time, position, found
+            )
+            self.snapshot_published.notify_all()
+
+    def wait_for_snapshot(self, seen, timeout=0.01):
+        """Returns the newest snapshot, as soon as it is newer than SEEN or after TIMEOUT seconds."""
+
+        with self.snapshot_published:
+            self.snapshot_published.wait_for(
+                lambda: self.snapshot.number > seen.number, timeout
+            )
+            return self.snapshot
 
     def _main(self):
         """Constantly monitors the player's position and in-game events."""
@@ -115,7 +143,9 @@ class Capture:
                 # Determine the player's position
                 player = vision.find_player(minimap)
                 if player:
-                    config.player_pos = vision.to_relative(player, minimap)
+                    self.publish(vision.to_relative(player, minimap), found=True)
+                else:
+                    self.publish(config.player_pos, found=False)
                 if player and config.layout:
                     width = minimap.shape[1]
                     config.layout.fit(width)

@@ -447,6 +447,78 @@ FREE = '!'      # Comes before a FreeCommand that is a step itself. Others belon
 
 
 #############################
+#          Landing          #
+#############################
+class Air:
+    """Keeps track of the current jump, if the command book calls jump_starts before its jumps."""
+
+    jumping = False  # Whether the player jumped and has not been seen standing since
+    takeoff = 0  # The height at which they stood before the jump
+    landed = (0, 0)  # When wait_for_landing last saw them standing, and at which height
+
+
+def jump_starts():
+    """
+    Should be called right before the player jumps while standing.
+    """
+
+    Air.jumping = True
+    Air.takeoff = config.player_pos[1]
+
+
+def wait_for_landing(duration=0.0):
+    """
+    Waits for at least DURATION seconds, until the player is standing. A height that stays
+    the same is not enough, as that also happens at the top of a jump and during an attack
+    in mid-air. Above the height of the take-off, the player only counts as standing after
+    coming down onto a platform, or if the height stays the same for much longer. The
+    minimap can also stop updating for a moment during a fall, so the height has to be the
+    same in several new captures.
+    """
+
+    pixel = 1 / config.capture.minimap_sample.shape[1]
+    start = time.time()
+    previous = snapshot = config.capture.snapshot
+    y, moved, fell = snapshot.position[1], start, False
+    captures_at_height = 0
+    while config.enabled and time.time() - start < duration + 1.5:
+        now = time.time()
+        height = snapshot.position[1]
+        if height != y:
+            fell = height > y
+            y, moved, captures_at_height = height, now, 0
+        if snapshot is not previous:
+            captures_at_height += snapshot.found
+        if not Air.jumping or y > Air.takeoff + 1.5 * pixel:
+            still = 0.15
+        elif y >= Air.takeoff - 1.5 * pixel:
+            still = 0.08
+        else:
+            # Just past the top of a jump, the height stays the same for up to 0.13 seconds
+            still = 0.18 if fell else 0.35
+        if now - start >= duration and now - moved > still and captures_at_height >= 3:
+            Air.landed = now, y
+            break
+        previous, snapshot = snapshot, config.capture.wait_for_snapshot(snapshot)
+    Air.jumping = False
+
+
+def stand(can_slide=False):
+    """
+    Waits for the player to land if they may be in mid-air: after a jump, or if they moved just
+    now, as they may have come off the edge of a platform. With CAN_SLIDE, this does not wait
+    for the same landing twice: right after a landing the player often still slides a bit,
+    which is not a fall as long as the height stays the same.
+    """
+
+    landed_at, height = Air.landed
+    just_landed = 0 <= time.time() - landed_at < 0.1 and config.player_pos[1] == height
+    moved = time.time() - config.capture.moved_at < 0.2
+    if Air.jumping or (moved and not (can_slide and just_landed)):
+        wait_for_landing()
+
+
+#############################
 #       Shared Commands     #
 #############################
 class Command(Component):
@@ -542,6 +614,13 @@ class Adjust(PointCommand):
         self.max_steps = settings.validate_nonnegative_int(max_steps)
 
 
+def jump_keys():
+    """Returns the movement keys from the bot's keybindings."""
+
+    bot_config = getattr(config.bot, 'config', {}) or {}
+    return {'jump': bot_config.get('Jump') or 'space'}
+
+
 def step(direction, target):
     """
     The default 'step' function. If not overridden, immediately stops the bot.
@@ -598,10 +677,42 @@ class Fall(PointCommand):
         while config.enabled and \
                 counter > 0 and \
                 utils.distance(start, config.player_pos) < self.distance:
-            press('space', 1, down_time=0.1)
+            press(jump_keys()['jump'], 1, down_time=0.1)
             counter -= 1
         key_up('down')
         time.sleep(0.05)
+
+
+class ErdaFountain(PointCommand):
+    """
+    Summons 'Erda Fountain' where the player is standing. It lasts 60 seconds and can be
+    summoned again after 60 seconds. Every command book has a key binding for it. Lands first,
+    as an attack can end in mid-air.
+    """
+
+    def main(self):
+        key = config.bot.command_book.module.Key.ERDA_FOUNTAIN
+        if not key:
+            return
+        stand()
+        press(key, 2)
+        # The cast takes 0.62 seconds at attack speed 9, and the presses 0.3 of them
+        time.sleep(0.32)
+
+
+class JanusDawn(PointCommand):
+    """
+    Summons 'Sol Janus: Dawn' where the player is standing. It lasts at least 60 seconds and
+    can be summoned again after 60 seconds. Every command book has a key binding for it.
+    """
+
+    def main(self):
+        key = config.bot.command_book.module.Key.JANUS_DAWN
+        if not key:
+            return
+        press(key, 2)
+        # The cast takes 0.37 seconds at attack speed 9, and the presses 0.3 of them
+        time.sleep(0.07)
 
 
 class Buff(FreeCommand):
