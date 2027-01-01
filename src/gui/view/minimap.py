@@ -1,10 +1,13 @@
 import time
 import cv2
 import tkinter as tk
-from PIL import ImageTk, Image
 from src.gui.interfaces import LabelFrame
 from src.common import config, utils
 from src.routine.components import Point
+try:
+    from PIL import ImageTk, Image
+except ImportError:
+    Image = None                # Not installed: the minimap is drawn as a PPM picture instead
 
 
 class Minimap(LabelFrame):
@@ -119,7 +122,11 @@ class Minimap(LabelFrame):
                        -1)
 
             # Display the minimap in the Canvas
-            img = ImageTk.PhotoImage(Image.fromarray(img))
+            if Image is not None:
+                img = ImageTk.PhotoImage(Image.fromarray(img))
+            else:
+                ppm = cv2.imencode('.ppm', cv2.cvtColor(img, cv2.COLOR_RGB2BGR))[1]
+                img = tk.PhotoImage(data=ppm.tobytes())
             if self.container is None:
                 self.container = self.canvas.create_image(self.WIDTH // 2,
                                                           self.HEIGHT // 2,

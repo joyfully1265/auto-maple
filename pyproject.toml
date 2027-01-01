@@ -12,13 +12,15 @@ dependencies = [
     "mss",
     "numpy",
     "opencv-python-headless",
-    "Pillow",
     "pygame",
     "pywin32",
     "tensorflow",
 ]
 
 [project.optional-dependencies]
+pillow = [
+    "Pillow",
+]
 usbloopback = [
     "usb_loopback @ git+https://github.com/joyfully1265/usb_loopback.git",
 ]
