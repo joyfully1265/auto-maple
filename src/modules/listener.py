@@ -5,7 +5,7 @@ import threading
 import winsound
 import keyboard as kb
 from src.common.interfaces import Configurable
-from src.common import config, log, utils
+from src.common import config, log, utils, vision, vkeys
 
 
 class Listener(Configurable):
@@ -60,12 +60,15 @@ class Listener(Configurable):
 
         if not config.enabled:
             Listener.recalibrate_minimap()      # Recalibrate only when being enabled.
+            if not Listener.focus_game():
+                return
             config.bot.hunter.reset()
             config.started_at = time.time()
 
         config.enabled = not config.enabled
         if not config.enabled:
             log.stopped(reason)
+            vkeys.release_all()     # Never leave keys held down on the game PC
         utils.print_state()
 
         if config.enabled:
@@ -73,6 +76,32 @@ class Listener(Configurable):
         else:
             winsound.Beep(523, 333)     # C5
         time.sleep(0.267)
+
+    @staticmethod
+    def focus_game(timeout=1.0):
+        """
+        With --2pc, keys go to whichever window has focus on the game PC, and pressing the
+        start key usually leaves it on Auto Maple. So if the game is not focused, clicks the
+        middle of its window through usb_loopback and waits for focus. Returns False if it
+        never came.
+        """
+
+        if not isinstance(vkeys.get_backend(), vkeys.SocketBackend) or vision.game_has_focus():
+            return True
+        rect = vision.find_window()
+        if rect is None:
+            print(f"[!] Not starting: window '{vision.WINDOW_TITLE}' not found")
+            return False
+        left, top, right, bottom = rect
+        # The backend directly: vkeys.click only works while the bot is already enabled
+        vkeys.get_backend().click(((left + right) // 2, (top + bottom) // 2), 'left')
+        end = time.time() + timeout
+        while time.time() < end:
+            if vision.game_has_focus():
+                return True
+            time.sleep(0.05)
+        print(f"[!] Not starting: clicked '{vision.WINDOW_TITLE}' but it did not get focus")
+        return False
 
     @staticmethod
     def reload_routine():

@@ -129,6 +129,13 @@ def find_window(name=WINDOW_TITLE):
     return left, top, right, bottom
 
 
+def game_has_focus(name=WINDOW_TITLE):
+    """Returns True if the game window is the foreground window."""
+
+    handle = _find_handle(name)
+    return bool(handle) and _user32.GetForegroundWindow() == handle
+
+
 def to_gray(frame):
     """Converts a BGR or BGRA frame to grayscale."""
 

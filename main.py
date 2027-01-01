@@ -2,7 +2,7 @@
 
 import argparse
 import time
-from src.common import log
+from src.common import log, vkeys
 from src.modules.bot import Bot
 from src.modules.capture import Capture
 from src.modules.notifier import Notifier
@@ -11,6 +11,14 @@ from src.modules.gui import GUI
 
 
 parser = argparse.ArgumentParser()
+parser.add_argument('--2pc', dest='two_pc', action='store_true',
+                    help="Send keyboard and mouse input through usb_loopback (two PC's)")
+parser.add_argument('--hid-host', default=vkeys.HOST,
+                    help='usb_loopback HID server address for --2pc (default: %(default)s)')
+parser.add_argument('--hid-port', type=int, default=vkeys.PORT,
+                    help='usb_loopback HID server port for --2pc (default: %(default)s)')
+parser.add_argument('--dry-run', action='store_true',
+                    help='Print input instead of sending it')
 parser.add_argument('--debug', action='store_true',
                     help='Show what the bot decides, presses and sees in the console and in the '
                          'Log tab, and save it to automaple.log in the debug folder, with the long '
@@ -19,6 +27,13 @@ args = parser.parse_args()
 
 if args.debug:
     log.start()
+
+if args.dry_run:
+    if args.two_pc:
+        raise ValueError('Cannot use --2pc with --dry-run')
+    vkeys.set_backend(vkeys.DryRunBackend(verbose=True))
+elif args.two_pc:
+    vkeys.use_socket(args.hid_host, args.hid_port)
 
 bot = Bot()
 capture = Capture()
