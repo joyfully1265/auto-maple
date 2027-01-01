@@ -32,6 +32,7 @@ class Capture:
         config.capture = self
 
         self.frame = None
+        self.frame_time = 0  # time.time() when self.frame was taken
         self.minimap = {}
         self.minimap_ratio = 1
         self.minimap_sample = None
@@ -106,6 +107,7 @@ class Capture:
                     time.sleep(0.001)
                     continue
                 self.frame = frame
+                self.frame_time = time.time()
 
                 # Crop the frame to only show the minimap
                 minimap = vision.crop(frame, self.minimap_rect)
@@ -114,6 +116,13 @@ class Capture:
                 player = vision.find_player(minimap)
                 if player:
                     config.player_pos = vision.to_relative(player, minimap)
+                if player and config.layout:
+                    width = minimap.shape[1]
+                    config.layout.fit(width)
+                    if config.enabled:      # Then the player is on the routine's map
+                        config.layout.remember_width(width)
+                    if config.routine.records_layout():
+                        config.layout.watch(config.player_pos, self.frame_time, width)
 
                 # Package display information to be polled by GUI
                 self.minimap = {

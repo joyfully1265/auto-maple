@@ -73,6 +73,8 @@ class GUI:
         while True:
             if config.layout is not None and settings.record_layout:
                 config.layout.save()
+            if config.layout is not None:
+                config.layout.save_changes()
             time.sleep(5)
 
 

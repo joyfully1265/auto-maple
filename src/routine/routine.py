@@ -97,6 +97,7 @@ class MainRoutine(Routine):
         self.path = ''
         self.labels = {}
         self.runs = [Run(self)]     # What is running, outermost first. Only the last one goes on
+        self.layout = None      # config.layout can be that of another map for a while
         self.last_step = None   # The Component that was executed last, except for a Branch
 
     #############################
@@ -626,7 +627,7 @@ class MainRoutine(Routine):
     #           File            #
     #############################
     def save(self, file_path):
-        """Encodes and saves the current routine at location PATH."""
+        """Encodes and saves the current routine at location PATH, and its Layout under the same name."""
 
         result = []
         for routine in (self, *self.inner):
@@ -644,9 +645,16 @@ class MainRoutine(Routine):
             file.write('\n'.join(result))
         self.dirty = False
         self.name = splitext(basename(file_path))[0]
+        if self.layout is not None:
+            self.layout.save_as(file_path)
 
         utils.print_separator()
         print(f"[~] Saved routine to '{basename(file_path)}'.")
+
+    def records_layout(self):
+        """Returns whether this routine turns record_layout on, even if it is not running."""
+
+        return any(isinstance(c, Setting) and c.key == 'record_layout' and c.value for c in self.sequence)
 
     def restart(self):
         """
@@ -673,7 +681,7 @@ class MainRoutine(Routine):
         self.dirty = False
         self.path = ''
         self.name = MainRoutine.UNSAVED
-        config.layout = None
+        self.layout = config.layout = Layout('')    # Unnamed until a routine file is loaded or saved
         settings.reset()
 
         config.gui.view.cleared = True
@@ -713,7 +721,7 @@ class MainRoutine(Routine):
         self.dirty = False
         self.path = file
         self.name = splitext(basename(file))[0]
-        config.layout = Layout.load(file)
+        self.layout = config.layout = Layout.load(file)
         print(f" ~  Finished loading routine '{self.name}'.")
 
     def compile(self, file):

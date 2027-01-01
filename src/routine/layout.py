@@ -5,6 +5,7 @@ import cv2
 import math
 import pickle
 from src.common import config, settings, utils
+from src.routine.platforms import PIXEL, Platforms
 from os.path import join, isfile, splitext, basename
 from heapq import heappush, heappop
 
@@ -65,6 +66,16 @@ class Layout:
     """Uses a quadtree to represent possible player positions in a map layout."""
 
     TOLERANCE = settings.move_tolerance / 2
+    WALK_TIME = 0.4         # Seconds at the same height after which the player surely walks
+
+    # Files of older Layouts do not have these
+    walked = frozenset()    # Where the player has walked, in minimap pixels
+    walked_width = None     # The width of the minimap that these are on
+    # What the arrow keys can get the player into, if it is known, in minimap pixels
+    portals = ()            # As (x, y)
+    ropes = ()              # As (x, top, bottom)
+    game_width = None       # The width of the minimap in the game, once the routine has run there
+    seen, known, unsaved = (), (None, None), False
 
     def __init__(self, name):
         """
@@ -106,6 +117,54 @@ class Layout:
                                                   y + Layout.TOLERANCE))
         if all(checks):
             self.root = add_helper(self.root)
+
+    def watch(self, position, now, width):
+        """
+        Remembers where the player walks, also while they play without the bot. Should be called
+        with every new POSITION on the minimap, which is WIDTH pixels wide, and the time in seconds.
+        A place counts if the player has moved sideways at the same height for WALK_TIME seconds:
+        in a jump the height changes, and on a rope they do not move sideways.
+        """
+
+        x, y = (round(v * width) for v in position)
+        self.seen = [s for s in self.seen if 0 <= now - s[0] <= Layout.WALK_TIME + 0.1] + [(now, x, y)]
+        if now - self.seen[0][0] < Layout.WALK_TIME:
+            return
+        xs, ys = [s[1] for s in self.seen], [s[2] for s in self.seen]
+        if max(xs) > min(xs) and max(ys) - min(ys) <= 1 and (x, y) not in self.walked:
+            self.walked = self.walked | {(x, y)}
+            self.unsaved = True
+
+    def platforms(self):
+        """Returns the Platforms made up by the places where the player has walked."""
+
+        if self.known[0] is not self.walked:
+            self.known = self.walked, Platforms(
+                [(x * PIXEL, y * PIXEL) for x, y in self.walked],
+                [(x * PIXEL, y * PIXEL) for x, y in self.portals],
+                [(x * PIXEL, a * PIXEL, b * PIXEL) for x, a, b in self.ropes])
+        return self.known[1]
+
+    def fit(self, width):
+        """
+        Moves the places where the player has walked to a minimap that is WIDTH pixels wide. The
+        game widens the minimap for a long map name, and keeps the map in the middle.
+        """
+
+        if width == self.walked_width:
+            return
+        shift = int((width - (self.walked_width or width)) / 2)
+        self.walked = frozenset((x + shift, y) for x, y in self.walked)
+        self.portals = [(x + shift, y) for x, y in self.portals]
+        self.ropes = [(x + shift, top, bottom) for x, top, bottom in self.ropes]
+        self.walked_width = width
+
+    def remember_width(self, width):
+        """Remembers WIDTH as that of the game's minimap."""
+
+        if width != self.game_width:
+            self.game_width = width
+            self.unsaved = True
 
     def search(self, x_min, x_max, y_min, y_max):
         """
@@ -255,6 +314,10 @@ class Layout:
                 draw_helper(node.down_right)
 
         draw_helper(self.root)
+        if self.walked and config.capture.minimap_sample is not None:
+            ratio = image.shape[1] / config.capture.minimap_sample.shape[1]
+            for x, y in self.walked:
+                cv2.circle(image, (round(x * ratio), round(y * ratio)), 1, (255, 165, 0), -1)
 
     @staticmethod
     def load(routine):
@@ -265,7 +328,7 @@ class Layout:
         :return:            A Layout instance.
         """
 
-        layout_name = splitext(basename(routine))[0]
+        layout_name = name_for(routine)
         target = os.path.join(get_layouts_dir(), layout_name)
         if isfile(target):
             print(f" -  Found existing Layout file at '{target}'.")
@@ -277,6 +340,36 @@ class Layout:
             new_layout.save()
             return new_layout
 
+    def __getstate__(self):
+        return {'name': self.name, 'root': self.root, 'walked': self.walked,
+                'walked_width': self.walked_width, 'game_width': self.game_width}
+
+    def save_changes(self):
+        """
+        Saves this Layout if the player walked to a new place or the width of the minimap is new,
+        also while the bot is off.
+        """
+
+        if self.unsaved:
+            self.unsaved = False
+            self._write()
+
+    def save_as(self, routine):
+        """
+        Saves this Layout as that of the file ROUTINE, also while the bot is off, and keeps saving it
+        there from now on. An empty Layout does not replace one that was recorded before.
+        :param routine:     The path of the routine file.
+        :return:            None
+        """
+
+        name = name_for(routine)
+        empty = self.root is None and not self.walked
+        if empty and isfile(join(get_layouts_dir(), name)):
+            return
+        self.name = name
+        self.unsaved = False
+        self._write()
+
     @utils.run_if_enabled
     def save(self):
         """
@@ -285,11 +378,22 @@ class Layout:
         :return:    None
         """
 
+        self._write()
+
+    def _write(self):
+        if not self.name:       # No routine file to name it after
+            return
         layouts_dir = get_layouts_dir()
         if not os.path.exists(layouts_dir):
             os.makedirs(layouts_dir)
         with open(join(layouts_dir, self.name), 'wb') as file:
             pickle.dump(self, file)
+
+
+def name_for(routine):
+    """Returns the name of the Layout that belongs to the file ROUTINE."""
+
+    return splitext(basename(routine))[0]
 
 
 def get_layouts_dir():
