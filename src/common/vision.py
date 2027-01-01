@@ -605,3 +605,47 @@ def to_relative(point, minimap):
 
     width = minimap.shape[1]
     return point[0] / width, point[1] / width
+
+
+def to_pixels(point, minimap):
+    """Converts relative coordinates back to minimap pixels."""
+
+    width = minimap.shape[1]
+    return int(round(point[0] * width)), int(round(point[1] * width))
+
+
+def annotate(minimap, player=None, target=None, path=(), tolerance=None, scale=4):
+    """
+    Draws the player, an optional target and path onto an enlarged copy of MINIMAP.
+    :param minimap:     A BGR crop of the minimap.
+    :param player:      The player's relative position, or None.
+    :param target:      A relative target position, or None.
+    :param path:        A sequence of relative positions the player went through.
+    :param tolerance:   If given, draws a square that reaches this far from TARGET on each side.
+    :param scale:       How much to enlarge the minimap so it is readable.
+    :return:            The annotated image.
+    """
+
+    image = cv2.resize(minimap[:, :, :3], None, fx=scale, fy=scale,
+                       interpolation=cv2.INTER_NEAREST)
+    image = np.ascontiguousarray(image)
+
+    def px(p):
+        x, y = to_pixels(p, minimap)
+        return x * scale, y * scale
+
+    if len(path) > 1:
+        pts = np.array([px(p) for p in path], np.int32)
+        cv2.polylines(image, [pts], False, (255, 255, 0), 1)
+    if target is not None:
+        cv2.drawMarker(image, px(target), (0, 0, 255), cv2.MARKER_CROSS, 12, 2)
+        if tolerance:
+            x, y = px(target)
+            reach = int(round(tolerance * minimap.shape[1] * scale))
+            cv2.rectangle(image, (x - reach, y - reach), (x + reach, y + reach), (0, 0, 255), 1)
+    if player is not None:
+        cv2.circle(image, px(player), 5, (0, 255, 0), 2)
+        label = f'({player[0]:.3f}, {player[1]:.3f})'
+        cv2.putText(image, label, (4, image.shape[0] - 6), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45, (0, 255, 0), 1, cv2.LINE_AA)
+    return image

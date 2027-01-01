@@ -18,7 +18,7 @@ from src.routine import components
 from src.routine.routine import MainRoutine
 from src.command_book.command_book import CommandBook
 from src.routine.components import Command, Point, Wait
-from src.common.vkeys import press, click
+from src.common.vkeys import press, click, dump_command, dump_note
 from src.common.interfaces import Configurable
 
 
@@ -318,11 +318,13 @@ class Bot(Configurable):
                     continue
 
                 # Buff
+                dump_command('Buff')
                 self.command_book.buff.main()
 
                 # A Routine or a Point whose interval is over goes first
                 due = config.routine.hop_in()
                 if due is not None:
+                    dump_note(f'interval over: {str(due).strip()}')
                     log.decision('BOT', 'interval over: {}', str(due).strip())
 
                 # Highlight the current step
@@ -380,6 +382,7 @@ class Bot(Configurable):
         move(*self.rune_pos).execute()
         adjust = self.command_book['adjust']
         adjust(*self.rune_pos).execute()
+        dump_command('Solve rune')
         log.decision('BOT', 'solve rune')
         time.sleep(0.2)
 

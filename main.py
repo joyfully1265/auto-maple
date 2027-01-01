@@ -30,6 +30,9 @@ parser.add_argument('--debug', action='store_true',
                     help='Show what the bot decides, presses and sees in the console and in the '
                          'Log tab, and save it to automaple.log in the debug folder, with the long '
                          'timers in timers.log')
+parser.add_argument('--hooks', action='store_true',
+                    help='Let a test program that runs the bot see its commands, keys and '
+                         'routine steps')
 parser.add_argument('--rune', type=int, choices=(0, 1, 2), default=1,
                     help='0: skip runes, 1: solve them with the TensorFlow model (default), '
                          '2: solve them with the rune_solver package')
@@ -50,6 +53,7 @@ elif args.two_pc:
     vkeys.use_socket(args.hid_host, args.hid_port)
 
 config.rune = args.rune
+config.hooks = args.hooks
 config.follow_figure = args.follow_figure
 
 bot = Bot()

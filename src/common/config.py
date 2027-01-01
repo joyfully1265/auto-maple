@@ -89,6 +89,9 @@ alarm_sound = True
 # Repeated during a follow figure, so that the character stays alive
 recent_commands = deque(maxlen=10)
 
+# Whether a test program can see commands, keys and routine steps (--hooks, see hooks.py)
+hooks = False
+
 # Whether the routine loop waits although the bot is enabled, as 'Extract now' is using it
 routine_paused = False
 

@@ -4,8 +4,8 @@ import math
 import re
 import time
 from collections import namedtuple
-from src.common import config, log, settings, utils
-from src.common.vkeys import key_down, key_up, press
+from src.common import config, hooks, log, settings, utils
+from src.common.vkeys import dump_command, key_down, key_up, press
 
 
 #################################
@@ -602,6 +602,7 @@ class Command(Component):
     def execute(self):
         details = [self.kwargs.get(key) for key in ('type', 'direction')]
         details = [d for d in details if d and d != 'none']
+        dump_command(' '.join([self.id] + details))
         if self.logged:
             shared = type(self).__module__ == __name__
             tag = 'ROUTINE' if shared else config.bot.command_book.name.upper()
@@ -612,6 +613,7 @@ class Command(Component):
             self.main()
         finally:
             config.bot.attacker.end(previous)
+        hooks.emit('command_end', command=self)
 
     def __str__(self):
         variables = self.__dict__
@@ -675,6 +677,7 @@ class Move(PointCommand):
                             key = 'left'
                         else:
                             key = 'right'
+                        dump_command(f'Move {key}')
                         self._log_step(key)
                         self._new_direction(key)
                         step(key, point)
@@ -690,6 +693,7 @@ class Move(PointCommand):
                             key = 'up'
                         else:
                             key = 'down'
+                        dump_command(f'Move {key}')
                         self._log_step(key)
                         self._new_direction(key)
                         step(key, point)

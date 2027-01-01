@@ -1,6 +1,6 @@
 """The routine that is loaded: its steps, its file, its layout and what of it is running."""
 
-from src.common import config, log, settings, utils
+from src.common import config, hooks, log, settings, utils
 import csv
 import math
 import random
@@ -387,6 +387,7 @@ class MainRoutine(Routine):
 
         if self.runs[0].entered:        # Otherwise the routine was restarted in the meantime
             self._go_on()
+        hooks.emit('step', index=self.index)
 
     def _go_on(self):
         run = self.runs[-1]

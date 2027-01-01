@@ -4,7 +4,7 @@ import ctypes
 import time
 import win32con
 import win32api
-from src.common import config, log, utils
+from src.common import config, hooks, log, utils
 from ctypes import wintypes
 from random import gauss, random
 
@@ -337,9 +337,22 @@ _held = set()  # Key names currently held down through this module
 _facing = None  # The arrow key that turned the character last, or None if unknown
 
 
-def _dump(key, action):
-    """Logs a key that was just pressed (+) or released (-)."""
+def dump_command(name):
+    """Tells the test programs that the command NAME, or one step of a move, starts."""
 
+    hooks.emit("command", name=name)
+
+
+def dump_note(text):
+    """Tells the test programs a remark about the current command."""
+
+    hooks.emit("note", text=text)
+
+
+def _dump(key, action):
+    """Logs a key that was just pressed (+) or released (-), and tells the test programs."""
+
+    hooks.emit("key", key=key, down=action == "+")
     log.key(key, action)
 
 
