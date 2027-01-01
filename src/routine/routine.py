@@ -677,7 +677,6 @@ class MainRoutine(Routine):
         settings.reset()
 
         config.gui.view.cleared = True
-        config.gui.view.status.set_routine('')
 
     def load(self, file=None):
         """
@@ -715,7 +714,6 @@ class MainRoutine(Routine):
         self.path = file
         self.name = splitext(basename(file))[0]
         config.layout = Layout.load(file)
-        config.gui.view.status.set_routine(basename(file))
         print(f" ~  Finished loading routine '{self.name}'.")
 
     def compile(self, file):

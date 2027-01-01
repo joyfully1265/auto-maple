@@ -10,19 +10,15 @@ from src.gui import View, Settings
 
 class GUI:
     DISPLAY_FRAME_RATE = 30
-    RESOLUTIONS = {
-        'DEFAULT': '800x800',
-        'View': '1400x800'
-    }
+    MIN_WIDTH = 300     # Of a tab, so that the names of all tabs fit next to each other
 
     def __init__(self):
         config.gui = self
 
         self.root = tk.Tk()
-        self.root.title('Auto Maple')
-        icon = tk.PhotoImage(file='assets/icon.png')
+        self.root.title("Random Title")
+        icon = tk.PhotoImage(file="assets/icon.png")
         self.root.iconphoto(False, icon)
-        self.root.geometry(GUI.RESOLUTIONS['View'])
         self.root.resizable(False, False)
 
         # Build the GUI
@@ -31,22 +27,26 @@ class GUI:
         self.view = View(self.navigation)
         self.settings = Settings(self.navigation)
 
-        self.navigation.pack(expand=True, fill='both')
-        self.navigation.bind('<<NotebookTabChanged>>', self._resize_window)
+        self.navigation.pack(expand=True, fill="both")
+        self.navigation.bind("<<NotebookTabChanged>>", self._change_tab)
         self.root.focus()
 
-    def _resize_window(self, e):
-        """Callback to resize entire Tkinter window every time a new Page is selected."""
+    def _change_tab(self, _):
+        """Callback to focus a Tab and resize the window every time a new one is selected."""
 
-        nav = e.widget
-        curr_id = nav.select()
-        nav.nametowidget(curr_id).focus()      # Focus the current Tab
-        page = nav.tab(curr_id, 'text')
-        if self.root.state() != 'zoomed':
-            if page in GUI.RESOLUTIONS:
-                self.root.geometry(GUI.RESOLUTIONS[page])
-            else:
-                self.root.geometry(GUI.RESOLUTIONS['DEFAULT'])
+        self.navigation.nametowidget(self.navigation.select()).focus()
+        self.fit_window()
+
+    def fit_window(self):
+        """
+        Makes the window as large as the current Tab needs. Should be called when the contents of
+        a Tab change their size.
+        """
+
+        self.root.update_idletasks()
+        tab = self.navigation.nametowidget(self.navigation.select())
+        self.navigation.config(width=max(tab.winfo_reqwidth(), GUI.MIN_WIDTH),
+                               height=tab.winfo_reqheight())
 
     def start(self):
         """Starts the GUI as well as any scheduled functions."""
@@ -76,6 +76,6 @@ class GUI:
             time.sleep(5)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     gui = GUI()
     gui.start()

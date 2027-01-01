@@ -207,7 +207,7 @@ class Goto(Component):
 
     def main(self):
         if self.link is None:
-            print(f"\n[!] Label '{self.label}' does not exist.")
+            print(f"[!] Label '{self.label}' does not exist.")
         else:
             if self.counter == 0:
                 config.routine.jump(self.link)
@@ -550,7 +550,7 @@ def step(direction, target):
     :return:            None
     """
 
-    print("\n[!] Function 'step' not implemented in current command book, aborting process.")
+    print("[!] Function 'step' not implemented in current command book, aborting process.")
     config.enabled = False
 
 
@@ -608,5 +608,5 @@ class Buff(FreeCommand):
     """Undefined 'buff' command for the default command book."""
 
     def main(self):
-        print("\n[!] 'Buff' command not implemented in current command book, aborting process.")
+        print("[!] 'Buff' command not implemented in current command book, aborting process.")
         config.enabled = False

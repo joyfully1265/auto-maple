@@ -63,7 +63,7 @@ class Bot(Configurable):
         :return:    None
         """
 
-        print('\n[~] Started main bot loop')
+        print('[~] Started main bot loop')
         self.thread.start()
 
     def _main(self):
@@ -72,9 +72,9 @@ class Bot(Configurable):
         :return:    None
         """
 
-        print('\n[~] Initializing detection algorithm:\n')
+        print('[~] Initializing detection algorithm:')
         model = detection.load_model()
-        print('\n[~] Initialized detection algorithm')
+        print('[~] Initialized detection algorithm')
 
         self.ready = True
         config.listener.enabled = True
@@ -147,7 +147,7 @@ class Bot(Configurable):
         time.sleep(0.2)
         press(self.config['Interact'], 1, down_time=0.2)        # Inherited from Configurable
 
-        print('\nSolving rune:')
+        print('Solving rune:')
         inferences = []
         for _ in range(15):
             frame = config.capture.frame

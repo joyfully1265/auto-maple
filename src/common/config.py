@@ -16,6 +16,9 @@ player_pos = (0, 0)
 # Describes whether the main bot loop is currently running or not
 enabled = False
 
+# When the user last started the bot, as in time.time()
+started_at = None
+
 # Represents the current shortest path that the bot is taking
 path = []
 

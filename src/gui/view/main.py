@@ -77,6 +77,7 @@ class View(Tab):
                 self.editor.keep_form(False)
                 self.editor.reset()
             self.controls.update_state()
+            config.gui.fit_window()
         self.tree.show_progress(self.progress)
         self.after(View.REFRESH_DELAY, self._refresh)
 

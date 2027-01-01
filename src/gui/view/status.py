@@ -1,4 +1,7 @@
+import threading
+import time
 import tkinter as tk
+from src.common import config
 from src.gui.interfaces import LabelFrame
 
 
@@ -6,24 +9,40 @@ class Status(LabelFrame):
     def __init__(self, parent, **kwargs):
         super().__init__(parent, 'Status', **kwargs)
 
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_columnconfigure(3, weight=1)
+        self.grid_columnconfigure((0, 1), weight=1, uniform='half')
 
-        self.curr_cb = tk.StringVar()
-        self.curr_routine = tk.StringVar()
+        # Does what the start/stop key does; its label follows the bot's state
+        self.toggling = False
+        self.start_button = tk.Button(self, text='Start', width=8, command=self._toggle)
+        self.start_button.grid(row=0, column=0, sticky=tk.E, padx=5, pady=5)
 
-        self.cb_label = tk.Label(self, text='Command Book:')
-        self.cb_label.grid(row=0, column=1, padx=5, pady=(5, 0), sticky=tk.E)
-        self.cb_entry = tk.Entry(self, textvariable=self.curr_cb, state=tk.DISABLED)
-        self.cb_entry.grid(row=0, column=2, padx=(0, 5), pady=(5, 0), sticky=tk.EW)
+        self.runtime = tk.Label(self, text='00:00:00', font=('Consolas', 10))
+        self.runtime.grid(row=0, column=1, sticky=tk.W, padx=5, pady=5)
 
-        self.r_label = tk.Label(self, text='Routine:')
-        self.r_label.grid(row=1, column=1, padx=5, pady=(0, 5), sticky=tk.E)
-        self.r_entry = tk.Entry(self, textvariable=self.curr_routine, state=tk.DISABLED)
-        self.r_entry.grid(row=1, column=2, padx=(0, 5), pady=(0, 5), sticky=tk.EW)
+        self._follow_state()
 
-    def set_cb(self, string):
-        self.curr_cb.set(string)
+    def _toggle(self):
+        """Toggles the bot like the start/stop key, off the GUI thread so the window stays responsive."""
 
-    def set_routine(self, string):
-        self.curr_routine.set(string)
+        listener = config.listener
+        if self.toggling or listener is None or not listener.enabled:
+            return
+        self.toggling = True
+        self.start_button.config(state=tk.DISABLED)
+
+        def run():
+            try:
+                listener.toggle_enabled()
+            finally:
+                self.toggling = False
+        threading.Thread(target=run, daemon=True).start()
+
+    def _follow_state(self):
+        self.start_button.config(text='Stop' if config.enabled else 'Start',
+                                 state=tk.DISABLED if self.toggling else tk.NORMAL)
+        # Since the bot was started, also over short breaks. It stays as it is once the bot stops
+        if config.enabled and config.started_at is not None:
+            seconds = int(time.time() - config.started_at)
+            self.runtime.config(
+                text=f'{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}')
+        self.after(200, self._follow_state)

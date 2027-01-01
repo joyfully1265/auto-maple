@@ -6,7 +6,7 @@ from tkinter.filedialog import askopenfilename, asksaveasfilename
 from tkinter.messagebox import askyesno
 
 
-@utils.run_if_disabled('\n[!] Cannot create a new routine while Auto Maple is enabled')
+@utils.run_if_disabled('[!] Cannot create a new routine while Auto Maple is enabled')
 def new_routine():
     if config.routine.dirty:
         if not askyesno(title='New Routine',
@@ -17,7 +17,7 @@ def new_routine():
     config.routine.clear()
 
 
-@utils.run_if_disabled('\n[!] Cannot save routines while Auto Maple is enabled')
+@utils.run_if_disabled('[!] Cannot save routines while Auto Maple is enabled')
 def save_routine():
     file_path = asksaveasfilename(initialdir=get_routines_dir(),
                                   title='Save routine',
@@ -27,7 +27,7 @@ def save_routine():
         config.routine.save(file_path)
 
 
-@utils.run_if_disabled('\n[!] Cannot load routines while Auto Maple is enabled')
+@utils.run_if_disabled('[!] Cannot load routines while Auto Maple is enabled')
 def load_routine():
     if config.routine.dirty:
         if not askyesno(title='Load Routine',
@@ -42,7 +42,7 @@ def load_routine():
         config.routine.load(file_path)
 
 
-@utils.run_if_disabled('\n[!] Cannot load command books while Auto Maple is enabled')
+@utils.run_if_disabled('[!] Cannot load command books while Auto Maple is enabled')
 def load_commands():
     if config.routine.dirty:
         if not askyesno(title='Load Command Book',

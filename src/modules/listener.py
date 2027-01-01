@@ -31,7 +31,7 @@ class Listener(Configurable):
         :return:    None
         """
 
-        print('\n[~] Started keyboard listener')
+        print('[~] Started keyboard listener')
         self.thread.start()
 
     def _main(self):
@@ -57,6 +57,7 @@ class Listener(Configurable):
 
         if not config.enabled:
             Listener.recalibrate_minimap()      # Recalibrate only when being enabled.
+            config.started_at = time.time()
 
         config.enabled = not config.enabled
         utils.print_state()

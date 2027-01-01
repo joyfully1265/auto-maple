@@ -49,7 +49,7 @@ class CommandBook(Configurable):
                 line = line.rstrip()
                 if line:
                     print(' ' * 4 + line)
-            print(f"\n !  Command book '{self.name}' was not loaded")
+            print(f" !  Command book '{self.name}' was not loaded")
             return
 
         # Load key map
@@ -100,7 +100,6 @@ class CommandBook(Configurable):
             self.buff = new_cb['buff']()
             components.step = new_step
             config.gui.view.enable_routine_buttons()
-            config.gui.view.status.set_cb(basename(file))
             config.routine.clear()
             print(f" ~  Successfully loaded command book '{self.name}'")
             return new_cb, module

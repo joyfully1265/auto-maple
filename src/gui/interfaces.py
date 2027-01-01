@@ -90,7 +90,7 @@ class KeyBindings(LabelFrame):
 
         self.reset = tk.Button(self, text='Reset', command=self.refresh_edit_ui, takefocus=False)
         self.reset.pack(side=tk.LEFT, padx=5, pady=5)
-        self.save = tk.Button(self, text='Save', command=self.save_keybindings, takefocus=False)
+        self.save = tk.Button(self, text='Save', command=self._on_save, takefocus=False)
         self.save.pack(side=tk.RIGHT, padx=5, pady=5)
 
     def refresh_edit_ui(self):
@@ -106,7 +106,11 @@ class KeyBindings(LabelFrame):
             self.canvas.destroy()
             self.scrollbar.destroy()
 
-    @utils.run_if_disabled('\n[!] Cannot save key bindings while Auto Maple is enabled')
+    def _on_save(self):
+        self.focus()        # Also when saving is refused, so that no entry takes more key presses
+        self.save_keybindings()
+
+    @utils.run_if_disabled('[!] Cannot save key bindings while Auto Maple is enabled')
     def save_keybindings(self):
         utils.print_separator()
         print(f"[~] Saving key bindings to '{self.target.TARGET}':")

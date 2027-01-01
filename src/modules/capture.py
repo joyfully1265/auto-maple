@@ -47,7 +47,7 @@ class Capture:
     def start(self):
         """Starts this Capture's thread."""
 
-        print('\n[~] Started video capture')
+        print('[~] Started video capture')
         self.thread.start()
 
     def _update_window(self):

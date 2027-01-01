@@ -15,14 +15,14 @@ class Settings(Tab):
         self.columnconfigure(3, weight=1)
 
         self.column1 = Frame(self)
-        self.column1.grid(row=0, column=1, sticky=tk.N, padx=10, pady=10)
+        self.column1.grid(row=0, column=1, sticky=tk.N, padx=5, pady=5)
         self.controls = KeyBindings(self.column1, 'Auto Maple Controls', config.listener)
         self.controls.pack(side=tk.TOP, fill='x', expand=True)
         self.common_bindings = KeyBindings(self.column1, 'In-game Keybindings', config.bot)
-        self.common_bindings.pack(side=tk.TOP, fill='x', expand=True, pady=(10, 0))
+        self.common_bindings.pack(side=tk.TOP, fill='x', expand=True, pady=(5, 0))
 
         self.column2 = Frame(self)
-        self.column2.grid(row=0, column=2, sticky=tk.N, padx=10, pady=10)
+        self.column2.grid(row=0, column=2, sticky=tk.N, padx=5, pady=5)
         tk.Button(self.column2, text='Load command book',
                   command=utils.async_callback(self, actions.load_commands)).pack(
             side=tk.TOP, anchor=tk.W, pady=(0, 5))
@@ -34,3 +34,4 @@ class Settings(Tab):
         class_name = config.bot.command_book.name.capitalize()
         self.class_bindings = KeyBindings(self.column2, f'{class_name} Keybindings', config.bot.command_book)
         self.class_bindings.pack(side=tk.TOP, fill='x', expand=True)
+        config.gui.fit_window()
