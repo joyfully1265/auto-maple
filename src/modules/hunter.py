@@ -4,6 +4,7 @@ import os
 import time
 import cv2
 from src.common import config, log, maps, utils, vision, vkeys
+from src.modules.extractor import CONFIRM, Extractor
 from src.routine.components import Walk, stand
 from src.routine.layout import Layout
 from src.routine.platforms import PIXEL
@@ -11,7 +12,7 @@ from src.routine.platforms import PIXEL
 # In the party window: its button to leave, and its title
 LEAVE_PARTY = cv2.imread('assets/party/leave.png', 0)
 PARTY_TITLE = cv2.imread('assets/party/title.png', 0)
-CONFIRM_BUTTON = cv2.imread('assets/extract/confirm.png', 0)
+CONFIRM_BUTTON = cv2.cvtColor(CONFIRM, cv2.COLOR_BGR2GRAY)
 BUTTON_THRESHOLD = 0.85
 
 
@@ -40,11 +41,11 @@ class Hunter:
     WINDOW_TIMEOUT = 2.5    # How long the party window may take to open
     LEAVE_TIMEOUT = 10      # How long the game may take to send the character out of the map
     LEAVE_TRIES = 3         # How often to try that before giving up
-    CLICK_REST = 0.1        # Seconds the mouse stays after a click
     REST_MAP = 693100006    # Where to rest: 'Quanah: Proving Fields: Entrance'
 
     def __init__(self):
         self.maps = maps.load()
+        self.extractor = Extractor()
         self.routine_layout = None  # The routine's Layout, while another one is in use
         self.reset()
 
@@ -77,12 +78,12 @@ class Hunter:
 
     def no_monsters_here(self):
         """
-        Returns whether there is nothing to attack where the character is: a known map without
-        monsters, such as the entrance of the Proving Fields.
+        Returns whether there is nothing to attack where the character is: they are extracting, or on
+        a known map without monsters, such as the entrance of the Proving Fields.
         """
 
         place = self.map
-        return config.quanah_world and place is not None and not place.spawns
+        return config.extracting or (config.quanah_world and place is not None and not place.spawns)
 
     def leaving_map(self):
         """
@@ -115,6 +116,9 @@ class Hunter:
 
         if not self._find_map():
             return False
+        if self._should_extract():
+            self._extract()
+            return False
         if self.rest_time is not None:
             self._rest()
             return False
@@ -142,6 +146,54 @@ class Hunter:
             self.tries += 1
             self._enter(portal)
         return False
+
+    def _should_extract(self):
+        """
+        Returns whether the character is outside because the time on the map ran out, and equipment
+        is to be extracted before it goes back in.
+        """
+
+        return config.quanah_world and config.extract and self.map is not None \
+            and not self.map.spawns and self.ends_at is not None \
+            and time.time() > self.ends_at - self.TIMER_MARGIN
+
+    def _extract(self):
+        """Extracts equipment in the laboratory, once each time the character was sent out."""
+
+        self.entering, self.ends_at = True, None
+        went_back = self.extractor.run()
+        self.last_match, self.tries = time.time(), 0    # The map may still be loading
+        if not went_back and config.enabled:
+            self._stop('The character did not get back from the laboratory')
+
+    def extract_once(self):
+        """
+        Extracts equipment right now, from any map, and leaves the bot stopped afterwards. The
+        'Extract now' button calls this in its own thread. 'Start/stop' ends it early.
+        """
+
+        if config.enabled or config.routine_paused:
+            return
+        if not config.capture.calibrated and not config.capture.no_minimap:
+            print('[!] Not extracting: neither a minimap nor the bar of a map without one was found yet')
+            return
+        if not config.listener.focus_game():
+            return
+        layout = config.layout
+        config.routine_paused = True    # Keeps the bot's thread from doing anything meanwhile
+        self.entering = True            # Black screens are fine
+        config.layout = Layout('')      # The routine's Layout must not get to see another map
+        config.enabled = True
+        utils.print_state()
+        try:
+            self.extractor.run()
+        finally:
+            if config.enabled:
+                config.enabled = False
+                utils.print_state()
+            vkeys.release_all()
+            config.layout = layout
+            self.entering = config.routine_paused = False
 
     def rest(self, seconds):
         """
@@ -254,7 +306,7 @@ class Hunter:
         window = config.capture.window
         x, y = int(window['left'] + point[0]), int(window['top'] + point[1])
         vkeys.click((x, y))
-        time.sleep(Hunter.CLICK_REST)
+        time.sleep(Extractor.CLICK_REST)
         vkeys.move_mouse((x, y + 60))
 
     def _read_timer(self):

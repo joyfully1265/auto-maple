@@ -59,6 +59,10 @@ class Listener(Configurable):
         config.bot.rune_active = False
 
         if not config.enabled:
+            if config.capture.no_minimap:
+                print("[!] Not starting: this map has no minimap. Only 'Extract now' works here")
+                time.sleep(0.267)
+                return
             Listener.recalibrate_minimap()      # Recalibrate only when being enabled.
             if not Listener.focus_game():
                 return

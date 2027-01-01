@@ -148,7 +148,7 @@ class Attacker:
         """Attacks if there is a monster in range in SIGHTING."""
 
         if not config.enabled or not config.detect_and_attack \
-                or len(config.routine) == 0:
+                or config.routine_paused or len(config.routine) == 0:
             return
         if not self._skills():
             return

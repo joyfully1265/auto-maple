@@ -55,6 +55,19 @@ quanah_world = False
 # The id of the map with monsters that the bot goes to (Quanah tab). 693106701 is 'Basic 3'
 quanah_map = 693106701
 
+# Whether the qwinventory package is installed and could be imported
+can_extract = False
+
+# Whether to extract equipment each time the "Time Left" timer runs out, before going back into the
+# map (Quanah tab)
+extract = True
+
+# Whether to go through the equipment without extracting it in the end (Quanah tab)
+extract_dry_run = False
+
+# Whether the 'Extract now' button started an extraction that has not ended yet
+extracting = False
+
 # Press the potion key when HP is at or below this percentage, or None: do not (Settings tab)
 potion_threshold = None
 
@@ -75,6 +88,9 @@ alarm_sound = True
 
 # Repeated during a follow figure, so that the character stays alive
 recent_commands = deque(maxlen=10)
+
+# Whether the routine loop waits although the bot is enabled, as 'Extract now' is using it
+routine_paused = False
 
 
 #############################

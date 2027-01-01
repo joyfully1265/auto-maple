@@ -81,7 +81,7 @@ class Notifier:
                 frame = config.capture.frame
                 height, width, _ = frame.shape
                 display = config.capture.minimap
-                minimap = display['minimap']
+                minimap = display.get('minimap')    # None if started on a map without one
 
                 # Check for a follow figure about to start
                 if config.follow_figure and \

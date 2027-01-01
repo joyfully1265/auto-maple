@@ -36,6 +36,9 @@ follow-figure = [
 mob-detector = [
     "mob-detector @ git+https://github.com/joyfully1265/mob_detector.git",
 ]
+qwinventory = [
+    "qwinventory @ git+https://github.com/joyfully1265/qwinventory.git",
+]
 
 [tool.setuptools]
 py-modules = ["main"]

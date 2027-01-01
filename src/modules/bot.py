@@ -310,7 +310,7 @@ class Bot(Configurable):
                 self._solve_follow_figure()
             elif self.hunter.interrupted:
                 self.hunter.resume()
-            elif config.enabled and len(config.routine) > 0:
+            elif config.enabled and len(config.routine) > 0 and not config.routine_paused:
                 if config.quanah_world and not self.hunter.ready():
                     continue
                 if not self._player_visible():
@@ -472,7 +472,7 @@ class Bot(Configurable):
         """
 
         config.listener.enabled = False     # Or 'Start/stop' would enable the bot
-        self.follow_figure_resume = True
+        self.follow_figure_resume = not config.routine_paused
         config.enabled = False
         vkeys.release_all()
         self.follow_figure_active = True

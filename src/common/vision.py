@@ -61,6 +61,15 @@ NAMETAG_GAP = 3
 # How far around its last position the nametag is looked for first
 NAMETAG_RADIUS = 60
 
+# The buttons of the bar with the map's name, which are gray on maps that have no minimap. They scored
+# at least 0.97 in screenshots
+NO_MINIMAP_TEMPLATE = cv2.imread('assets/no_minimap_template.png')
+NO_MINIMAP_THRESHOLD = 0.93
+# The bar that the player can move says 'Quanah : <name>'. Both are drawn like nametags, and scored 1.0
+# in screenshots. The name is this many pixels right of 'Quanah', which other places do not have
+MAP_REGION, MAP_NAME_LEFT = 'Quanah', 54
+MAP_NAME_THRESHOLD = 0.85
+
 # The size of the game window that the positions of the timer and the HP bar below are for
 UI_WIDTH, UI_HEIGHT = 1024, 768
 
@@ -382,6 +391,49 @@ def draw_nametag(name):
             win32gui.DeleteObject(bitmap.GetHandle())
     text = pixels.reshape(NAMETAG_HEIGHT, width, 4)[:, :, 0] > 0
     return np.where(text, NAMETAG_TEXT, NAMETAG_BOX).astype(np.uint8)
+
+
+def has_no_minimap(frame):
+    """Returns whether FRAME shows the bar of a map that has no minimap, wherever the player put it."""
+
+    height, width = NO_MINIMAP_TEMPLATE.shape[:2]
+    if frame.shape[0] < height or frame.shape[1] < width:
+        return False
+    scores = cv2.matchTemplate(frame[:, :, :3], NO_MINIMAP_TEMPLATE, cv2.TM_CCOEFF_NORMED)
+    return bool(np.nan_to_num(scores, nan=-1.0, posinf=-1.0).max() >= NO_MINIMAP_THRESHOLD)
+
+
+def find_map_name(frame, name):
+    """
+    Finds the bar that says 'Quanah : NAME', wherever the player has put it.
+    :return:    The middle of NAME in FRAME's pixels, or None if the character is on another map.
+    """
+
+    for text in (name, MAP_REGION):
+        if text not in _map_names:
+            _map_names[text] = draw_nametag(text)
+    template, region = _map_names[name], _map_names[MAP_REGION]
+    height, width = template.shape
+    gray = to_gray(frame)
+    if gray.shape[0] < height or gray.shape[1] < width:
+        return None
+    scores = cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED)
+    while True:
+        _, score, _, (x, y) = cv2.minMaxLoc(scores)
+        if not score >= MAP_NAME_THRESHOLD:
+            return None
+        if _match_nametag(frame, region, x - MAP_NAME_LEFT, y, 2, MAP_NAME_THRESHOLD):
+            return x + width // 2, y + height // 2
+        scores[max(0, y - height):y + height, max(0, x - width):x + width] = -1
+
+
+def shows_map_name(frame, name):
+    """Returns whether the game says that the map is called NAME."""
+
+    return find_map_name(frame, name) is not None
+
+
+_map_names = {}     # The drawn names of maps
 
 
 def find_nametag(frame, template, last=None):

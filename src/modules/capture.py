@@ -38,6 +38,7 @@ class Capture(Configurable):
     MAX_FPS = 200
     IDLE_FPS = 30       # With d3dshot, while the bot is off
     IDLE_DELAY = 5      # Seconds the bot has to be off for that, as it is briefly between maps
+    NO_MINIMAP_INTERVAL = 0.3  # Seconds between two checks if a map still has no minimap
 
     def __init__(self, use_d3dshot=False, fps=None):
         """Initializes this Capture object's main thread.
@@ -76,6 +77,7 @@ class Capture(Configurable):
 
         self.ready = False
         self.calibrated = False
+        self.no_minimap = False  # Whether the character is on a map that has none
         self.thread = threading.Thread(target=self._main)
         self.thread.daemon = True
 
@@ -233,6 +235,9 @@ class Capture(Configurable):
                 continue
             minimap_rect = self._find_minimap()
             if minimap_rect is None:
+                if vision.has_no_minimap(self.frame):
+                    self._watch_without_minimap()
+                    continue
                 print("[!] Minimap not found, retrying")
                 time.sleep(1)
                 continue
@@ -308,6 +313,30 @@ class Capture(Configurable):
         ):
             return None  # The corners were matched out of order: it is hidden or covered
         return mm_tl, mm_br
+
+    def _watch_without_minimap(self):
+        """
+        Only keeps the frame and the player's position in the game window up to date, on a map that
+        has no minimap. Returns once the game shows that the character is somewhere else.
+        """
+
+        print("[~] This map has no minimap")
+        self.no_minimap = True
+        checked = time.time()
+        while True:
+            self._update_idle()
+            if time.time() - checked > self.NO_MINIMAP_INTERVAL:
+                checked = time.time()
+                if not vision.has_no_minimap(self.frame) or self._find_minimap():
+                    break
+            frame = self.screenshot() if self.use_mss else self.grabber.new_frame()
+            if frame is not None:
+                self.frame = frame
+                self.frame_time = time.time()
+                config.player_screen_pos = self._find_in_window(frame)
+            self.ready = True
+            time.sleep(0.001)
+        self.no_minimap = False
 
     def screenshot(self, wait=False, delay=1):
         """
