@@ -348,8 +348,6 @@ class Fall(Command):
         start = config.player_pos
         key_down('down')
         time.sleep(0.05)
-        if config.stage_fright and utils.bernoulli(0.5):
-            time.sleep(utils.rand_float(0.2, 0.4))
         counter = 6
         while config.enabled and \
                 counter > 0 and \
