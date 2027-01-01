@@ -4,7 +4,7 @@ from src.common import config, settings
 import inspect
 import tkinter as tk
 from tkinter import ttk
-from src.routine.components import Point, Branch, Command, Setting
+from src.routine.components import Point, Branch, Command, Routine, Setting
 from src.gui.interfaces import Frame, LabelFrame
 from src.gui.view.tree import Selection
 
@@ -291,11 +291,11 @@ class Editor(LabelFrame):
         return s.component
 
     def _addable_components(self):
-        """Returns the Components that can be added now by name: Commands need a selected Point."""
+        """Returns the Components that can be added now by name: some Commands need a selected Point."""
 
         options = config.routine.get_all_components()
         if self._selected_point() is None:
-            options = {name: c for name, c in options.items() if not issubclass(c, Command)}
+            options = {name: c for name, c in options.items() if Routine.accepts(c)}
         return options
 
     def create_add_prompt(self):
@@ -551,7 +551,8 @@ class Editor(LabelFrame):
     def add(self, component):
         """
         Returns a Button callback that adds the current Component after the selected one, or a
-        Command to the selected Point. The form stays, so another can be added straight away.
+        Command to the selected Point. Without one, a Command that works anywhere is added like other
+        Components. The form stays, so another can be added straight away.
         """
 
         def f():
@@ -564,12 +565,11 @@ class Editor(LabelFrame):
                 print(f"{' ' * 4} -  {e}")
                 return
 
-            if isinstance(obj, Command):
-                point = self._selected_point()
-                if point is None:
-                    print('[!] Error while adding Command: no Point is currently selected.')
-                    return
+            point = self._selected_point()
+            if isinstance(obj, Command) and point is not None:
                 config.routine.append_command(point, obj)
+            elif not Routine.accepts(component):
+                print('[!] Error while adding Command: no Point is currently selected.')
             else:
                 config.routine.insert_component(*canvas.insert_place(), obj)
                 canvas.selected = Selection(component=obj)      # The next one goes after it

@@ -6,7 +6,7 @@ from tkinter import font
 from typing import Callable, Optional
 from src.common import config
 from src.gui.interfaces import Frame
-from src.routine.components import Component, Point, Branch, Routine, describe_times
+from src.routine.components import Component, Point, Branch, Command, Routine, describe_times
 
 
 @dataclass(frozen=True)
@@ -197,6 +197,16 @@ class Tree(Frame):
             content.draw(x + margin, y + title_height + margin, width - 2 * margin)
         return Block(width, height, draw)
 
+    @staticmethod
+    def _describe(command):
+        """Returns the text for COMMAND, such as 'Attack, left'."""
+
+        kind, direction = (command.kwargs.get(key) for key in ('type', 'direction'))
+        text = str(kind or command.id)
+        if direction and direction != 'none':
+            text += f', {direction}'
+        return text
+
     def _steps(self, routine, start=0, end=None):
         """Returns the Block of the steps of ROUTINE from index START to END, without a Branch."""
 
@@ -204,13 +214,11 @@ class Tree(Frame):
         steps = routine.steps[start:end]
         end = start + len(steps)
         for i, c in enumerate(steps, start):
-            rows.append((str(c).strip().removeprefix('* '), Selection(component=c), i))
+            text = self._describe(c) if isinstance(c, Command) else str(c).strip().removeprefix('* ')
+            rows.append((text, Selection(component=c), i))
             for command in c.commands if isinstance(c, Point) else ():
-                kind, direction = (command.kwargs.get(key) for key in ('type', 'direction'))
-                text = str(kind or command.id)
-                if direction and direction != 'none':
-                    text += f', {direction}'
-                rows.append((' ' * 6 + text, Selection(component=c, command=command), None))
+                rows.append((' ' * 6 + self._describe(command),
+                             Selection(component=c, command=command), None))
         width = max([self._measure(text) for text, _, _ in rows], default=Tree.MIN_WIDTH)
         height = max(1, len(rows)) * Tree.ROW_HEIGHT      # An empty Routine has room for a step
 

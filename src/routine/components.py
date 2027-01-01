@@ -292,6 +292,12 @@ class Routine(Component):
 
         return '' if re.fullmatch(r'_\d+', self.name) else self.name
 
+    @staticmethod
+    def accepts(kind):
+        """Returns whether KIND, a class of Components, can be a step, or only belong to a Point."""
+
+        return not issubclass(kind, Command) or issubclass(kind, FreeCommand)
+
     def branches(self):
         """Returns the Branches among the steps."""
 
@@ -437,6 +443,7 @@ SYMBOLS = {
     '#': Routine,
     '?': Branch
 }
+FREE = '!'      # Comes before a FreeCommand that is a step itself. Others belong to the Point above
 
 
 #############################
@@ -460,7 +467,15 @@ class Command(Component):
         return result
 
 
-class Move(Command):
+class PointCommand(Command):
+    """A Command for which it matters where the player is, so it has to belong to a Point."""
+
+
+class FreeCommand(Command):
+    """A Command that works anywhere: in a Point, or as a step of a Routine, without moving first."""
+
+
+class Move(PointCommand):
     """Moves to a given position using the shortest path based on the current Layout."""
 
     def __init__(self, x, y, max_steps=15):
@@ -518,7 +533,7 @@ class Move(Command):
                 key_up(self.prev_direction)
 
 
-class Adjust(Command):
+class Adjust(PointCommand):
     """Fine-tunes player position using small movements."""
 
     def __init__(self, x, y, max_steps=5):
@@ -539,7 +554,7 @@ def step(direction, target):
     config.enabled = False
 
 
-class Wait(Command):
+class Wait(FreeCommand):
     """Waits for a set amount of time."""
 
     def __init__(self, duration):
@@ -550,7 +565,7 @@ class Wait(Command):
         time.sleep(self.duration)
 
 
-class Walk(Command):
+class Walk(PointCommand):
     """Walks in the given direction for a set amount of time."""
 
     def __init__(self, direction, duration):
@@ -565,7 +580,7 @@ class Walk(Command):
         time.sleep(0.05)
 
 
-class Fall(Command):
+class Fall(PointCommand):
     """
     Performs a down-jump and then free-falls until the player exceeds a given distance
     from their starting position.
@@ -589,7 +604,7 @@ class Fall(Command):
         time.sleep(0.05)
 
 
-class Buff(Command):
+class Buff(FreeCommand):
     """Undefined 'buff' command for the default command book."""
 
     def main(self):

@@ -12,7 +12,7 @@ from src.detection import detection
 from src.routine import components
 from src.routine.routine import MainRoutine
 from src.command_book.command_book import CommandBook
-from src.routine.components import Point
+from src.routine.components import Command, Point
 from src.common.vkeys import press, click
 from src.common.interfaces import Configurable
 
@@ -98,6 +98,8 @@ class Bot(Configurable):
                 if self.rune_active and isinstance(element, Point) \
                         and element.location == self.rune_closest_pos:
                     self._solve_rune(model)
+                if isinstance(element, Command):
+                    time.sleep(0.01)    # Or a routine with only such steps might never rest
                 element.execute()
                 config.routine.step()
             else:

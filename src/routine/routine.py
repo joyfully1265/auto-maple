@@ -7,7 +7,7 @@ import random
 import time
 from collections import namedtuple
 from os.path import splitext, basename
-from src.routine.components import Point, Label, Goto, Setting, Routine, Branch, Command, SYMBOLS
+from src.routine.components import Point, Label, Goto, Setting, Routine, Branch, Command, SYMBOLS, FREE
 from src.routine.layout import Layout
 
 
@@ -633,7 +633,8 @@ class MainRoutine(Routine):
             if routine is not self:
                 result.append(routine.encode())
             for item in routine.steps:
-                result.append(item.encode())
+                free = isinstance(item, Command)
+                result.append(f'{FREE}, {item.encode()}' if free else item.encode())
                 if isinstance(item, Point):
                     for c in item.commands:
                         result.append(' ' * 4 + c.encode())
@@ -725,10 +726,13 @@ class MainRoutine(Routine):
         routine, point = self, None
         with open(file, newline='') as f:
             for line, row in enumerate(csv.reader(f, skipinitialspace=True), 1):
-                result = self._eval(row, line)
+                free = bool(row) and row[0].strip() == FREE
+                result = self._eval(row[1:] if free else row, line)
                 if result is None:
                     continue
-                if isinstance(result, Command):
+                if free and not (isinstance(result, Command) and self.accepts(type(result))):
+                    print(f" !  Line {line}: '{row[1]}' cannot be used with '{FREE}'.")
+                elif isinstance(result, Command) and not free:
                     if point:
                         point.commands.append(result)
                     else:

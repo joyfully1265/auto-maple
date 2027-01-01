@@ -71,8 +71,9 @@ class CommandBook(Configurable):
                 new_step = func
 
         # Populate the new command book
+        kinds = components.Command, components.PointCommand, components.FreeCommand
         for name, command in inspect.getmembers(module, inspect.isclass):
-            if issubclass(command, components.Command):
+            if issubclass(command, components.Command) and command not in kinds:
                 new_cb[name.lower()] = command
 
         # Check if required commands have been implemented and overridden
