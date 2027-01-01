@@ -27,6 +27,9 @@ d3dshot = [
 usbloopback = [
     "usb_loopback @ git+https://github.com/joyfully1265/usb_loopback.git",
 ]
+rune-solver = [
+    "rune-solver @ git+https://github.com/joyfully1265/rune_solver.git",
+]
 
 [tool.setuptools]
 py-modules = ["main"]

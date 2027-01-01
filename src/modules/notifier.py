@@ -28,12 +28,22 @@ OTHER_TEMPLATE = cv2.cvtColor(other_filtered, cv2.COLOR_BGR2GRAY)
 ELITE_TEMPLATE = cv2.imread('assets/elite_template.jpg', 0)
 
 
+def find_runes(minimap):
+    """Returns the pixel positions of all rune symbols on MINIMAP."""
+
+    filtered = utils.filter_color(minimap, RUNE_RANGES)
+    return utils.multi_match(filtered, RUNE_TEMPLATE, threshold=0.9)
+
+
 def get_alert_path(name):
     return os.path.join(Notifier.ALERTS_DIR, f'{name}.mp3')
 
 
 class Notifier:
     ALERTS_DIR = os.path.join('assets', 'alerts')
+    RUNE_GONE_TIME = 2          # Seconds without its symbol after which a rune is gone
+    # Minimap pixels around a rune in which the player's own symbol can cover the rune's
+    RUNE_COVERED_DISTANCE = 15
 
     def __init__(self):
         """Initializes this Notifier object's main thread."""
@@ -46,6 +56,7 @@ class Notifier:
         self.thread.daemon = True
 
         self.rune_alert_delay = 270         # 4.5 minutes
+        self.rune_seen = 0                  # When the active rune was last known to be there
 
     def start(self):
         """Starts this Notifier's thread."""
@@ -61,7 +72,8 @@ class Notifier:
             if config.enabled:
                 frame = config.capture.frame
                 height, width, _ = frame.shape
-                minimap = config.capture.minimap['minimap']
+                display = config.capture.minimap
+                minimap = display['minimap']
 
                 # The screen turns black and other players show up when the map changes
                 if config.bot.hunter.map_may_change():
@@ -91,20 +103,39 @@ class Notifier:
                 # Check for rune
                 now = time.time()
                 if not config.bot.rune_active:
-                    filtered = utils.filter_color(minimap, RUNE_RANGES)
-                    matches = utils.multi_match(filtered, RUNE_TEMPLATE, threshold=0.9)
-                    rune_start_time = now
+                    matches = find_runes(minimap)
+                    rune_start_time = self.rune_seen = now
                     if matches and len(config.routine) > 0:
                         abs_rune_pos = (matches[0][0], matches[0][1])
                         config.bot.rune_pos = utils.convert_to_relative(abs_rune_pos, minimap)
                         closest = min(config.routine.sequence, key=distance_to_rune)
                         config.bot.rune_closest_pos = closest.location
                         config.bot.rune_active = True
+                        print('[~] Rune spawned')
                         self._ping('rune_appeared', volume=0.75)
+                elif self._rune_gone(display, now):
+                    config.bot.rune_active = False
+                    print('[~] The rune is gone')
                 elif now - rune_start_time > self.rune_alert_delay:     # Alert if rune hasn't been solved
                     config.bot.rune_active = False
                     self._alert('siren', f'rune not solved for {self.rune_alert_delay} s')
             time.sleep(0.05)
+
+    def _rune_gone(self, display, now):
+        """
+        Returns whether the active rune's symbol has been missing from the minimap for
+        RUNE_GONE_TIME seconds. That does not count while the player's symbol may cover it,
+        or while the player is not found either, as something may cover the minimap then.
+        :param display:     The minimap information from the capture module.
+        :param now:         The current time in seconds.
+        """
+
+        minimap = display['minimap']
+        distance = utils.distance(display['player_pos'], config.bot.rune_pos) * minimap.shape[1]
+        if not display['player_found'] or distance <= self.RUNE_COVERED_DISTANCE \
+                or find_runes(minimap):
+            self.rune_seen = now
+        return now - self.rune_seen > self.RUNE_GONE_TIME
 
     def _alert(self, name, reason, volume=0.75):
         """

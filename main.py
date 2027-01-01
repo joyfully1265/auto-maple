@@ -2,7 +2,7 @@
 
 import argparse
 import time
-from src.common import log, vkeys
+from src.common import config, log, vkeys
 from src.modules.bot import Bot
 from src.modules.capture import Capture
 from src.modules.notifier import Notifier
@@ -29,6 +29,9 @@ parser.add_argument('--debug', action='store_true',
                     help='Show what the bot decides, presses and sees in the console and in the '
                          'Log tab, and save it to automaple.log in the debug folder, with the long '
                          'timers in timers.log')
+parser.add_argument('--rune', type=int, choices=(0, 1, 2), default=1,
+                    help='0: skip runes, 1: solve them with the TensorFlow model (default), '
+                         '2: solve them with the rune_solver package')
 args = parser.parse_args()
 
 if args.debug:
@@ -40,6 +43,8 @@ if args.dry_run:
     vkeys.set_backend(vkeys.DryRunBackend(verbose=True))
 elif args.two_pc:
     vkeys.use_socket(args.hid_host, args.hid_port)
+
+config.rune = args.rune
 
 bot = Bot()
 capture = Capture(use_d3dshot=args.d3dshot, fps=args.fps)

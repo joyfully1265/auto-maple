@@ -1,5 +1,6 @@
 """An interpreter that reads and executes user-created routines."""
 
+import os
 import threading
 import time
 import cv2
@@ -8,7 +9,6 @@ import importlib
 import traceback
 from os.path import splitext, basename
 from src.common import config, log, utils, vision, vkeys
-from src.detection import detection
 from src.modules.hunter import Hunter
 from src.routine import components
 from src.routine.routine import MainRoutine
@@ -20,6 +20,43 @@ from src.common.interfaces import Configurable
 
 # The rune's buff icon
 RUNE_BUFF_TEMPLATE = cv2.imread('assets/rune_buff_template.jpg', 0)
+
+RUNE_MODEL_DIR = 'assets/models/rune_model_rnn_filtered_cannied/saved_model'
+
+
+def _load_rune_model():
+    """
+    Loads the TensorFlow rune model if TensorFlow and the model files are available.
+    Rune solving is optional: without the model the bot still runs, it just skips runes.
+    :return:    The model, or None if it could not be loaded.
+    """
+
+    if not os.path.isdir(RUNE_MODEL_DIR):
+        print(f"[!] Rune model not found at '{RUNE_MODEL_DIR}', rune solving disabled")
+        return None
+    try:
+        from src.detection import detection
+        print('[~] Initializing detection algorithm:')
+        model = detection.load_model()
+        print('[~] Initialized detection algorithm')
+        return model
+    except Exception as e:
+        print(f'[!] Could not load rune model ({e}), rune solving disabled')
+        return None
+
+
+def _load_rune_solver():
+    """
+    Imports the rune_solver package, which reads the arrows with OpenCV.
+    :return:    The RuneSolver class, or None if the package is not installed.
+    """
+
+    try:
+        from rune_solver import RuneSolver
+        return RuneSolver
+    except ImportError as e:
+        print(f'[!] Could not load rune_solver ({e}), rune solving disabled')
+        return None
 
 
 class Bot(Configurable):
@@ -40,6 +77,17 @@ class Bot(Configurable):
 
     # How long the player's marker may be missing before the routine waits for it
     PLAYER_GRACE = 1.0
+
+    # The game closes a rune puzzle after about 10 seconds
+    RUNE_TIMEOUT = 10
+
+    # Where the frames given to rune_solver are saved, in "success" or
+    # "fail". A solved rune's buff icon shows within about a second of the last arrow.
+    RUNE_DEBUG_DIR = os.path.join(config.DEBUG_DIR, 'rune')
+    RUNE_BUFF_TIMEOUT = 3
+    # Where the puzzle's sentence and arrows can be: rows, and pixels to each side of the middle
+    RUNE_AREA_ROWS = slice(90, 413)
+    RUNE_AREA_HALF_WIDTH = 372
 
     def __init__(self):
         """Loads a user-defined routine on start up and initializes this Bot's main thread."""
@@ -123,9 +171,13 @@ class Bot(Configurable):
         :return:    None
         """
 
-        print('[~] Initializing detection algorithm:')
-        model = detection.load_model()
-        print('[~] Initialized detection algorithm')
+        model = solver = None
+        if config.rune == 2:
+            solver = _load_rune_solver()
+        elif config.rune == 1:
+            model = _load_rune_model()
+        else:
+            print('[~] Rune solving skipped (--rune 0)')
 
         self.ready = True
         config.listener.enabled = True
@@ -154,7 +206,10 @@ class Bot(Configurable):
                 element = config.routine.current
                 if self.rune_active and isinstance(element, Point) \
                         and element.location == self.rune_closest_pos:
-                    self._solve_rune(model)
+                    if solver is not None:
+                        self._solve_rune_opencv(solver)
+                    elif model is not None:
+                        self._solve_rune(model)
                 if isinstance(element, Command):
                     time.sleep(0.01)    # Or a routine with only such steps might never rest
                 element.execute()
@@ -189,6 +244,100 @@ class Bot(Configurable):
             print('[!] Player not found on the minimap, holding the routine')
         return False
 
+    def _go_to_rune(self):
+        """Moves to the position of the rune."""
+
+        print('[~] Moving to rune')
+        log.decision('BOT', 'go to rune {}', tuple(self.rune_pos))
+        move = self.command_book['move']
+        move(*self.rune_pos).execute()
+        adjust = self.command_book['adjust']
+        adjust(*self.rune_pos).execute()
+        log.decision('BOT', 'solve rune')
+        time.sleep(0.2)
+
+    @utils.run_if_enabled
+    def _solve_rune_opencv(self, solver_class):
+        """
+        Moves to the position of the rune and solves the arrow-key puzzle with rune_solver.
+        If the rune is still there afterwards, the notifier finds it again.
+        :param solver_class:    The RuneSolver class.
+        :return:                None
+        """
+
+        self._go_to_rune()
+        config.capture.rune_capture(True)
+        try:
+            press(self.config['Interact'], 1, down_time=0.2)
+            print('[~] Solving rune')
+            frames = []
+            solution = self._read_arrows(solver_class(), frames)
+        finally:
+            config.capture.rune_capture(False)
+        answer = 'No solution found' if solution is None else ', '.join(solution.directions)
+        print(answer)
+        if solution is not None:
+            for arrow in solution.directions:
+                press(arrow, 1, down_time=0.1)
+        threading.Thread(target=self._save_frames, args=(frames, answer, solution is not None),
+                         daemon=True).start()
+        if solution is not None:
+            time.sleep(1)
+            self.rune_active = False
+
+    def _save_frames(self, frames, answer, pressed):
+        """
+        Saves ANSWER as solution.txt and the rune area of FRAMES as lossless images
+        in a new folder, freeing each frame once written. If PRESSED, the arrows were just
+        entered, and the folder goes under "success" once the rune's buff shows up.
+        """
+
+        name = time.strftime('%Y-%m-%d_%H-%M-%S')
+        result = 'success' if pressed and self._rune_buff_appears() else 'fail'
+        folder = os.path.join(self.RUNE_DEBUG_DIR, result, name)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, 'solution.txt'), 'w') as file:
+            file.write(answer + '\n')
+        for i in range(len(frames)):
+            path = os.path.join(folder, f'{i:04d}.png')
+            middle = frames[i].shape[1] // 2
+            columns = slice(max(0, middle - self.RUNE_AREA_HALF_WIDTH),
+                            middle + self.RUNE_AREA_HALF_WIDTH)
+            area = frames[i][self.RUNE_AREA_ROWS, columns]
+            cv2.imwrite(path, area, [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            frames[i] = None        # Free the memory as soon as it is written
+
+    def _rune_buff_appears(self):
+        """Returns whether the buff of a solved rune shows up within RUNE_BUFF_TIMEOUT."""
+
+        end = time.time() + self.RUNE_BUFF_TIMEOUT
+        while time.time() < end:
+            frame = config.capture.frame
+            if utils.multi_match(frame[:frame.shape[0] // 8, :], RUNE_BUFF_TEMPLATE, threshold=0.9):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def _read_arrows(self, solver, frames):
+        """
+        Passes each new frame to SOLVER once and adds it to FRAMES. Returns the Solution,
+        or None if time runs out.
+        """
+
+        last = None
+        end = time.time() + self.RUNE_TIMEOUT
+        while config.enabled and time.time() < end:
+            frame = config.capture.frame
+            if frame is last:
+                time.sleep(0.001)
+                continue
+            last = frame
+            frames.append(frame)
+            solution = solver.add(frame)
+            if solution is not None:
+                return solution
+        return None
+
     @utils.run_if_enabled
     def _solve_rune(self, model):
         """
@@ -198,12 +347,10 @@ class Bot(Configurable):
         :return:        None
         """
 
-        move = self.command_book['move']
-        move(*self.rune_pos).execute()
-        adjust = self.command_book['adjust']
-        adjust(*self.rune_pos).execute()
-        time.sleep(0.2)
+        self._go_to_rune()
         press(self.config['Interact'], 1, down_time=0.2)        # Inherited from Configurable
+
+        from src.detection import detection
 
         print('Solving rune:')
         inferences = []

@@ -25,6 +25,9 @@ started_at = None
 # Represents the current shortest path that the bot is taking
 path = []
 
+# How to solve runes (--rune). 0: skip them, 1: TensorFlow model, 2: rune_solver package
+rune = 1
+
 # Whether the character is in Quanah world (Quanah tab). The bot then goes back into the map when
 # the "Time Left" timer runs out
 quanah_world = False
