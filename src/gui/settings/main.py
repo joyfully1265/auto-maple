@@ -3,7 +3,8 @@
 import tkinter as tk
 from src.gui.interfaces import KeyBindings
 from src.gui.interfaces import Tab, Frame
-from src.common import config
+from src.common import config, utils
+from src.gui import actions
 
 
 class Settings(Tab):
@@ -22,6 +23,9 @@ class Settings(Tab):
 
         self.column2 = Frame(self)
         self.column2.grid(row=0, column=2, sticky=tk.N, padx=10, pady=10)
+        tk.Button(self.column2, text='Load command book',
+                  command=utils.async_callback(self, actions.load_commands)).pack(
+            side=tk.TOP, anchor=tk.W, pady=(0, 5))
         self.class_bindings = KeyBindings(self.column2, f'No Command Book Selected', None)
         self.class_bindings.pack(side=tk.TOP, fill='x', expand=True)
 

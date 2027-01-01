@@ -99,7 +99,7 @@ Below is a summary of the most commonly used routine components:
     <b><code>Label</code></b> acts as a reference point that can help organize the routine into sections as well as create loops.
   </li>
   <li>
-    <b><code>Jump</code></b> jumps to the given label from anywhere in the routine.
+    <b><code>Goto</code></b> jumps to the given label from anywhere in the routine.
   </li>
   <li>
     <b><code>Setting</code></b> updates the specified setting to the given value. It can be placed anywhere in the routine, so different parts of the same routine can have different settings. All editable settings can be found at the bottom of <a href="https://github.com/tanjeffreyz02/auto-maple/blob/v2/settings.py">settings.py</a>.

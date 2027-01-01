@@ -27,12 +27,6 @@ class Tab(Frame):
         parent.add(self, text=name)
 
 
-class MenuBarItem(tk.Menu):
-    def __init__(self, parent, label, **kwargs):
-        super().__init__(parent, **kwargs)
-        parent.add_cascade(label=label, menu=self)
-
-
 class KeyBindings(LabelFrame):
     def __init__(self, parent, label, target, **kwargs):
         super().__init__(parent, label, **kwargs)

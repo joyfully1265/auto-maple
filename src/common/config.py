@@ -23,7 +23,7 @@ path = []
 #############################
 #       Shared Modules      #
 #############################
-# A Routine object that manages the 'machine code' of the current routine
+# The MainRoutine object of the routine that is loaded
 routine = None
 
 # Stores the Layout object associated with the current routine

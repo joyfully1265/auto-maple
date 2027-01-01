@@ -147,6 +147,7 @@ class Layout:
         :return:        A list of all Nodes on the shortest path in order.
         """
 
+        reach_x, reach_y = reach = settings.move_reach()
         fringe = []
         vertices = [source]
         distances = [0]
@@ -186,39 +187,39 @@ class Layout:
 
             x_error = (target[0] - point[0])
             y_error = (target[1] - point[1])
-            delta = settings.move_tolerance / math.sqrt(2)
+            delta_x, delta_y = reach_x / math.sqrt(2), reach_y / math.sqrt(2)
 
             # Push best possible node using horizontal teleport
-            if abs(x_error) > settings.move_tolerance:
+            if abs(x_error) > reach_x:
                 if x_error > 0:
-                    x_min = point[0] + settings.move_tolerance / 4
-                    x_max = point[0] + settings.move_tolerance * 2
+                    x_min = point[0] + reach_x / 4
+                    x_max = point[0] + reach_x * 2
                 else:
-                    x_min = point[0] - settings.move_tolerance * 2
-                    x_max = point[0] - settings.move_tolerance / 4
+                    x_min = point[0] - reach_x * 2
+                    x_max = point[0] - reach_x / 4
                 candidates = self.search(x_min,
                                          x_max,
-                                         point[1] - delta,
-                                         point[1] + delta)
+                                         point[1] - delta_y,
+                                         point[1] + delta_y)
                 push_best(candidates)
 
             # Push best possible node using vertical teleport
-            if abs(y_error) > settings.move_tolerance:
+            if abs(y_error) > reach_y:
                 if y_error > 0:
-                    y_min = point[1] + settings.move_tolerance / 4
+                    y_min = point[1] + reach_y / 4
                     y_max = 1
                 else:
                     y_min = 0
-                    y_max = point[1] - settings.move_tolerance / 4
-                candidates = self.search(point[0] - delta,
-                                         point[0] + delta,
+                    y_max = point[1] - reach_y / 4
+                candidates = self.search(point[0] - delta_x,
+                                         point[0] + delta_x,
                                          y_min,
                                          y_max)
                 push_best(candidates)
 
         # Perform the A* search algorithm
         i = 0
-        while utils.distance(vertices[i], target) > settings.move_tolerance:
+        while not utils.within(vertices[i], target, reach):
             push_neighbors(i)
             if len(fringe) == 0:
                 break

@@ -1,6 +1,7 @@
 """A collection of classes used to execute a Routine."""
 
 import math
+import re
 import time
 from src.common import config, settings, utils
 from src.common.vkeys import key_down, key_up, press
@@ -40,14 +41,6 @@ class Component:
         self.__class__(*args, **kwargs)     # Validate arguments before actually updating values
         self.__init__(*args, **kwargs)
 
-    def info(self):
-        """Returns a dictionary of useful information about this Component."""
-
-        return {
-            'name': self.__class__.__name__,
-            'vars': self.kwargs.copy()
-        }
-
     def encode(self):
         """Encodes an object using its ID and its __init__ arguments."""
 
@@ -59,11 +52,16 @@ class Component:
 
 
 class Point(Component):
-    """Represents a location in a user-defined routine."""
+    """
+    Represents a location in a user-defined routine. It executes once every FREQUENCY
+    iterations. With an INTERVAL, it first executes at its own turn, and from then on also as soon
+    as that many seconds have passed since it last finished, ahead of the rest of its own Routine.
+    If FREQUENCY is 1, only INTERVAL counts. With a DURATION, it repeats for that many seconds each time it executes.
+    """
 
     id = '*'
 
-    def __init__(self, x, y, frequency=1, skip='False', adjust='False'):
+    def __init__(self, x, y, frequency=1, skip='False', adjust='False', interval=0, duration=0):
         super().__init__(locals())
         self.x = float(x)
         self.y = float(y)
@@ -71,13 +69,29 @@ class Point(Component):
         self.frequency = settings.validate_nonnegative_int(frequency)
         self.counter = int(settings.validate_boolean(skip))
         self.adjust = settings.validate_boolean(adjust)
+        self.interval = settings.validate_seconds(interval)
+        self.duration = settings.validate_seconds(duration)
         if not hasattr(self, 'commands'):       # Updating Point should not clear commands
             self.commands = []
+            self.finished_at = None     # When a Point with an interval last finished
+            self.ends_at = None         # Until when it repeats, or None if it is not repeating
+            self.waiting = True         # Whether its turn is still to come
 
     def main(self):
-        """Executes the set of actions associated with this Point."""
+        """Executes the set of actions associated with this Point, once."""
 
+        self.waiting = False        # From now on, it can also execute ahead of its turn
+        if self.ends_at is not None:
+            self.counter = 0        # Another round
+            time.sleep(0.01)        # Or a Point without commands would never rest
+        elif self.overdue() is not None:
+            self.counter = 0        # Ahead of its turn, so the iterations count from here
+        elif self.interval and self.frequency == 1:
+            time.sleep(0.01)        # Or a routine with only such Points would never rest
+            return
         if self.counter == 0:
+            if self.duration and self.ends_at is None:
+                self.ends_at = time.time() + self.duration
             move = config.bot.command_book['move']
             move(*self.location).execute()
             if self.adjust:
@@ -85,7 +99,42 @@ class Point(Component):
                 adjust(*self.location).execute()
             for command in self.commands:
                 command.execute()
+            self._start_interval()
         self._increment_counter()
+
+    def repeats(self, limit):
+        """
+        Returns whether this Point has to execute again, as its duration is not over yet.
+        :param limit:   When its routine has to end, as a time.
+        """
+
+        if self.ends_at is not None and time.time() < min(self.ends_at, limit):
+            return True
+        self.ends_at = None
+        return False
+
+    def overdue(self):
+        """
+        Returns for how many seconds this Point has been due, or None if it is not due or has no
+        interval. It is due at its first turn, or with SKIP one interval after that.
+        """
+
+        if not self.interval or self.ends_at is not None:
+            return None
+        now = time.time()
+        if self.finished_at is None:
+            if not self.counter:
+                return math.inf
+            self.finished_at = now
+        late = now - self.finished_at - self.interval
+        return late if late >= 0 else None
+
+    def restart(self):
+        """Makes this Point start over, as if the routine had just been loaded."""
+
+        self.counter = int(settings.validate_boolean(str(self.kwargs.get('skip', 'False'))))
+        self.finished_at = self.ends_at = None
+        self.waiting = True
 
     @utils.run_if_enabled
     def _increment_counter(self):
@@ -93,14 +142,34 @@ class Point(Component):
 
         self.counter = (self.counter + 1) % self.frequency
 
-    def info(self):
-        curr = super().info()
-        curr['vars'].pop('location', None)
-        curr['vars']['commands'] = ', '.join([c.id for c in self.commands])
-        return curr
+    @utils.run_if_enabled
+    def _start_interval(self):
+        """Starts the interval, unless the bot was stopped: an unfinished Point stays due."""
+
+        self.finished_at = time.time()
+
+    def encode(self):
+        return without_unused_times(self, super().encode())
 
     def __str__(self):
-        return f'  * {self.location}'
+        return '  '.join([f'  * {self.location}'] + describe_times(self))
+
+
+def without_unused_times(component, line):
+    """
+    Returns LINE, the encoded COMPONENT, without an interval or duration of 0, so that saving
+    does not change every line.
+    """
+
+    unused = tuple(f'{key}=' for key in ('interval', 'duration') if not getattr(component, key))
+    return ', '.join(part for part in line.split(', ') if not part.startswith(unused))
+
+
+def describe_times(component):
+    """Returns the interval and the duration of COMPONENT as text, such as ['Interval: 60 s']."""
+
+    times = (('Interval', component.interval), ('Duration', component.duration))
+    return [f'{name}: {seconds:g} s' for name, seconds in times if seconds]
 
 
 class Label(Component):
@@ -112,18 +181,9 @@ class Label(Component):
         if self.label in config.routine.labels:
             raise ValueError
         self.links = set()
-        self.index = None
-
-    def set_index(self, i):
-        self.index = i
 
     def encode(self):
         return '\n' + super().encode()
-
-    def info(self):
-        curr = super().info()
-        curr['vars']['index'] = self.index
-        return curr
 
     def __delete__(self, instance):
         del self.links
@@ -133,7 +193,7 @@ class Label(Component):
         return f'{self.label}:'
 
 
-class Jump(Component):
+class Goto(Component):
     """Jumps to the given Label."""
 
     id = '>'
@@ -150,7 +210,7 @@ class Jump(Component):
             print(f"\n[!] Label '{self.label}' does not exist.")
         else:
             if self.counter == 0:
-                config.routine.index = self.link.index
+                config.routine.jump(self.link)
             self._increment_counter()
 
     @utils.run_if_enabled
@@ -159,8 +219,8 @@ class Jump(Component):
 
     def bind(self):
         """
-        Binds this Goto to its corresponding Label. If the Label's index changes, this Goto
-        instance will automatically be able to access the updated value.
+        Binds this Goto to its corresponding Label. The Label can move to another place, and
+        this Goto still jumps to it.
         :return:    Whether the binding was successful
         """
 
@@ -182,6 +242,7 @@ class Setting(Component):
     """Changes the value of the given setting variable."""
 
     id = '$'
+    CHOICES = {'target': tuple(settings.SETTING_VALIDATORS)}     # Drop-down in the Editor
 
     def __init__(self, target, value):
         super().__init__(locals())
@@ -197,11 +258,184 @@ class Setting(Component):
         return f'  $ {self.key} = {self.value}'
 
 
+class Routine(Component):
+    """
+    Steps that run in order. The outermost Routine is a MainRoutine, which repeats them forever. All
+    others run when a Branch leads to them, and then the one around them goes on. With an INTERVAL,
+    such a Routine first runs at its own turn, and from then on again that many seconds after it last
+    finished, for as long as the one around it is running. With a DURATION, it repeats for that many
+    seconds each time it runs.
+
+    Each one has a NAME, as a routine file lists them one after the other: there, a Branch can only
+    say by name which ones it leads to. In the program it holds the Routines themselves.
+    """
+
+    id = '#'
+    RESERVED = ',|:="'      # Characters that have a meaning in routine files
+
+    def __init__(self, name, interval=0, duration=0):
+        super().__init__(locals())
+        self.name = str(name).strip()
+        if not self.name or any(c in self.name for c in Routine.RESERVED):
+            raise ValueError(f"'{name}' is not a valid routine name: it cannot be empty or "
+                             f"contain any of {' '.join(Routine.RESERVED)}")
+        self.kwargs['name'] = self.name
+        self.interval = settings.validate_seconds(interval)
+        self.duration = settings.validate_seconds(duration)
+        if not hasattr(self, 'steps'):      # Updating a Routine should not clear it or make it due
+            self.steps = []
+            self.reset()
+
+    @property
+    def label(self):
+        """The name to show, which is empty if the user did not give this Routine one."""
+
+        return '' if re.fullmatch(r'_\d+', self.name) else self.name
+
+    def branches(self):
+        """Returns the Branches among the steps."""
+
+        return [c for c in self.steps if isinstance(c, Branch)]
+
+    def reset(self):
+        """Forgets when this Routine is due, as if the routine file had just been loaded."""
+
+        self.due_at = None      # When its interval is over, or None if it did not run yet
+        self.waiting = True     # Whether its turn is still to come
+
+    def is_due(self):
+        """Returns whether the interval is over. If this Routine did not run yet, it is due."""
+
+        return self.due_at is None or self.due_at <= time.time()
+
+    def finish(self):
+        """Should be called when this Routine ends, if it has an interval, which starts then."""
+
+        self.due_at = time.time() + self.interval
+
+    def update(self, name, interval=0, duration=0):
+        """Updates this Routine. If NAME is empty, it gets one that is not shown."""
+
+        if not str(name).strip():
+            name = config.routine.unused_name() if self.label else self.name
+        new = Routine(name, interval, duration).name
+        if config.routine.named(new) not in (None, self):
+            raise ValueError(f"Routine '{new}' already exists")
+        before = self.interval
+        self.__init__(new, interval, duration)
+        if self.interval != before:
+            self.reset()
+
+    def encode(self):
+        return '\n' + without_unused_times(self, super().encode())
+
+    def __str__(self):
+        return '  '.join([f'# {self.name}'] + describe_times(self))
+
+
+def share_percent(total, weights):
+    """
+    Splits TOTAL percent in proportion to WEIGHTS, a dictionary with numbers, into whole
+    percentages of at least 1. Those with a weight of 0 keep it.
+    """
+
+    used = {name: w for name, w in weights.items() if w}
+    if len(used) > total:
+        raise ValueError(f'{total}% is not enough for {len(used)} more routines')
+    exact = {name: total * w / sum(used.values()) for name, w in used.items()}
+    result = {name: max(1, int(share)) for name, share in exact.items()}
+    while used and sum(result.values()) != total:
+        if sum(result.values()) < total:
+            result[max(result, key=lambda n: exact[n] - result[n])] += 1
+        else:
+            result[max((n for n in result if result[n] > 1), key=lambda n: result[n] - exact[n])] -= 1
+    return {name: result.get(name, 0) for name in weights}
+
+
+class Branch(Component):
+    """
+    Runs a Routine, or one of several that is picked at random by weight, and then continues with
+    the next Component. WEIGHTS is a dictionary of Routines and percentages. Those that do not add
+    up to 100% are scaled so that they do. A Routine with an interval always has a Branch of its
+    own.
+    """
+
+    id = '?'
+
+    def __init__(self, weights):
+        super().__init__()
+        self.set_weights(weights)
+
+    @staticmethod
+    def parse(options):
+        """
+        Returns the names of Routines and their weights in OPTIONS, which looks like
+        'left sweep:60% | right sweep:40%', as a dictionary.
+        """
+
+        weights = {}
+        for option in str(options).split('|'):
+            name, separator, weight = option.rpartition(':')
+            if not separator:
+                raise ValueError(f"'{option.strip()}' is not a valid option, use 'name:weight%'")
+            name = Routine(name).name
+            if name in weights:
+                raise ValueError(f"Routine '{name}' is listed twice")
+            weight = weight.strip().removesuffix('%').strip()
+            weights[name] = 0 if weight == '0' else Branch.validate_weight(weight)
+        return share_percent(100, weights)
+
+    @staticmethod
+    def validate_weight(value):
+        """Returns VALUE, such as '60%' or '60', as a whole number from 1."""
+
+        return settings.validate_nonnegative_int(str(value).strip().removesuffix('%').strip())
+
+    def set_weights(self, weights):
+        """Replaces the options with WEIGHTS, a dictionary of Routines and percentages."""
+
+        self.weights = share_percent(100, {routine: weight and Branch.validate_weight(weight)
+                                           for routine, weight in weights.items()})
+
+    def change_weights(self, changed):
+        """
+        Gives the options in CHANGED, a dictionary of Routines and percentages, exactly
+        those, and lets the other options share the rest as they did before.
+        """
+
+        changed = {routine: Branch.validate_weight(w) for routine, w in changed.items()}
+        others = {routine: w for routine, w in self.weights.items() if routine not in changed}
+        total = sum(changed.values())
+        if total > 100 or (total < 100 and not any(others.values())):
+            raise ValueError(f'the weights add up to {total}% instead of 100%')
+        self.set_weights({**self.weights, **changed, **share_percent(100 - total, others)})
+
+    def add_share(self, routine):
+        """Gives ROUTINE, which can be a new option, an equal share of the picks."""
+
+        others = {r: w for r, w in self.weights.items() if r is not routine}
+        weight = 100 // (sum(w > 0 for w in others.values()) + 1)
+        self.set_weights({**self.weights, routine: weight, **share_percent(100 - weight, others)})
+
+    def main(self):
+        config.routine.follow(self)
+
+    def encode(self):
+        return f'{self.id}, options=' + ' | '.join(f'{routine.name}:{weight}%'
+                                                   for routine, weight in self.weights.items())
+
+    def __str__(self):
+        return '  ? ' + ' | '.join(f'{routine.name} {weight}%' if weight else routine.name
+                                   for routine, weight in self.weights.items())
+
+
 SYMBOLS = {
     '*': Point,
     '@': Label,
-    '>': Jump,
-    '$': Setting
+    '>': Goto,
+    '$': Setting,
+    '#': Routine,
+    '?': Branch
 }
 
 
@@ -247,14 +481,13 @@ class Move(Command):
         for i, point in enumerate(path):
             toggle = True
             self.prev_direction = ''
-            local_error = utils.distance(config.player_pos, point)
-            global_error = utils.distance(config.player_pos, self.target)
+            reach = settings.move_reach()
             while config.enabled and counter > 0 and \
-                    local_error > settings.move_tolerance and \
-                    global_error > settings.move_tolerance:
+                    not utils.within(config.player_pos, point, reach) and \
+                    not utils.within(config.player_pos, self.target, reach):
                 if toggle:
                     d_x = point[0] - config.player_pos[0]
-                    if abs(d_x) > settings.move_tolerance / math.sqrt(2):
+                    if abs(d_x) > reach[0] / math.sqrt(2):
                         if d_x < 0:
                             key = 'left'
                         else:
@@ -268,7 +501,7 @@ class Move(Command):
                             time.sleep(0.15)
                 else:
                     d_y = point[1] - config.player_pos[1]
-                    if abs(d_y) > settings.move_tolerance / math.sqrt(2):
+                    if abs(d_y) > reach[1] / math.sqrt(2):
                         if d_y < 0:
                             key = 'up'
                         else:
@@ -280,8 +513,6 @@ class Move(Command):
                         counter -= 1
                         if i < len(path) - 1:
                             time.sleep(0.05)
-                local_error = utils.distance(config.player_pos, point)
-                global_error = utils.distance(config.player_pos, self.target)
                 toggle = not toggle
             if self.prev_direction:
                 key_up(self.prev_direction)

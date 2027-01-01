@@ -53,12 +53,17 @@ class Minimap(LabelFrame):
                     end = utils.convert_to_absolute(path[i + 1], img)
                     cv2.line(img, start, end, (0, 255, 255), 1)
 
-            # Draw each Point in the routine as a circle
+            # Draw each Point in the routine as a rectangle
             for p in config.routine.sequence:
                 if isinstance(p, Point):
                     utils.draw_location(img,
                                         p.location,
                                         (0, 255, 0) if config.enabled else (255, 0, 0))
+
+            # And the one that is selected on top of the others
+            selected = config.gui.view.tree.selected
+            if selected is not None and isinstance(selected.component, Point):
+                utils.draw_location(img, selected.component.location, (255, 215, 0))
 
             # Display the current Layout
             if config.layout:

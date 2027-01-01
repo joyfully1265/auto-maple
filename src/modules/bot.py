@@ -10,7 +10,7 @@ from os.path import splitext, basename
 from src.common import config, utils, vkeys
 from src.detection import detection
 from src.routine import components
-from src.routine.routine import Routine
+from src.routine.routine import MainRoutine
 from src.command_book.command_book import CommandBook
 from src.routine.components import Point
 from src.common.vkeys import press, click
@@ -51,7 +51,7 @@ class Bot(Configurable):
         #           components.Move, components.Adjust, components.Buff):
         #     self.command_book[c.__name__.lower()] = c
 
-        config.routine = Routine()
+        config.routine = MainRoutine()
 
         self.ready = False
         self.thread = threading.Thread(target=self._main)
@@ -87,12 +87,14 @@ class Bot(Configurable):
                 # Buff
                 self.command_book.buff.main()
 
-                # Highlight the current Point
-                config.gui.view.routine.select(config.routine.index)
-                config.gui.view.details.display_info(config.routine.index)
+                # A Routine or a Point whose interval is over goes first
+                config.routine.hop_in()
+
+                # Highlight the current step
+                config.gui.view.progress = config.routine.progress() or config.gui.view.progress
 
                 # Execute next Point in the routine
-                element = config.routine[config.routine.index]
+                element = config.routine.current
                 if self.rune_active and isinstance(element, Point) \
                         and element.location == self.rune_closest_pos:
                     self._solve_rune(model)

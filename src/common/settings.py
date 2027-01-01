@@ -19,6 +19,18 @@ def validate_nonnegative_int(value):
     raise ValueError(f"'{value}' is not a valid non-negative integer.")
 
 
+def validate_seconds(value):
+    """
+    Checks whether VALUE is a number of seconds that is zero or more.
+    :param value:   The string to check.
+    :return:        VALUE as a float.
+    """
+
+    if 0 <= float(value) < float('inf'):
+        return float(value)
+    raise ValueError(f"'{value}' is not a valid number of seconds.")
+
+
 def validate_boolean(value):
     """
     Checks whether VALUE is a valid Python boolean.
@@ -62,12 +74,25 @@ def validate_horizontal_arrows(key):
     raise ValueError(f"'{key}' is not a valid horizontal arrow key.")
 
 
+def validate_tolerance(value):
+    """
+    Checks whether VALUE is one number, or two such as '0.1x0.05': sideways, then up and down.
+    :param value:   The string to check.
+    :return:        VALUE as a float, or as a tuple of two floats.
+    """
+
+    numbers = [float(n) for n in str(value).lower().split('x')]
+    if len(numbers) > 2:
+        raise ValueError(f"'{value}' is not a valid tolerance.")
+    return numbers[0] if len(numbers) == 1 else tuple(numbers)
+
+
 #########################
 #       Settings        #
 #########################
 # A dictionary that maps each setting to its validator function
 SETTING_VALIDATORS = {
-    'move_tolerance': float,
+    'move_tolerance': validate_tolerance,
     'adjust_tolerance': float,
     'record_layout': validate_boolean,
     'buff_cooldown': validate_nonnegative_int
@@ -84,7 +109,19 @@ def reset():
     buff_cooldown = 180
 
 
-# The allowed error from the destination when moving towards a Point
+def move_reach():
+    """
+    Returns how far the player may be from the destination when moving towards a Point.
+    :return:    The allowed horizontal and vertical error: half the rectangle's width and height.
+    """
+
+    if isinstance(move_tolerance, tuple):
+        return move_tolerance
+    return move_tolerance, move_tolerance
+
+
+# The allowed error from the destination when moving towards a Point: one number for all sides,
+# or a tuple of the error sideways and the error up or down
 move_tolerance = 0.1
 
 # The allowed error from a specific location while adjusting to that location

@@ -50,6 +50,18 @@ def distance(a, b):
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2)
 
 
+def within(a, b, reach):
+    """
+    Checks whether point A is in the rectangle around point B.
+    :param a:       The first point.
+    :param b:       The center of the rectangle.
+    :param reach:   Half the width and half the height of the rectangle.
+    :return:        Whether A is in the rectangle.
+    """
+
+    return abs(a[0] - b[0]) <= reach[0] and abs(a[1] - b[1]) <= reach[1]
+
+
 def separate_args(arguments):
     """
     Separates a given array ARGUMENTS into an array of normal arguments and a
@@ -164,20 +176,17 @@ def filter_color(img, ranges):
 
 def draw_location(minimap, pos, color):
     """
-    Draws a visual representation of POINT onto MINIMAP. The radius of the circle represents
-    the allowed error when moving towards POINT.
+    Draws a visual representation of POINT onto MINIMAP. The rectangle is the area in which
+    the player has arrived when moving towards POINT.
     :param minimap:     The image on which to draw.
     :param pos:         The location (as a tuple) to depict.
-    :param color:       The color of the circle.
+    :param color:       The color of the rectangle.
     :return:            None
     """
 
-    center = convert_to_absolute(pos, minimap)
-    cv2.circle(minimap,
-               center,
-               round(minimap.shape[1] * settings.move_tolerance),
-               color,
-               1)
+    x, y = convert_to_absolute(pos, minimap)
+    d_x, d_y = (round(minimap.shape[1] * reach) for reach in settings.move_reach())
+    cv2.rectangle(minimap, (x - d_x, y - d_y), (x + d_x, y + d_y), color, 1)
 
 
 def print_separator():

@@ -5,14 +5,14 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 from src.common import config, settings
-from src.gui import Menu, View, Edit, Settings
+from src.gui import View, Settings
 
 
 class GUI:
     DISPLAY_FRAME_RATE = 30
     RESOLUTIONS = {
         'DEFAULT': '800x800',
-        'Edit': '1400x800'
+        'View': '1400x800'
     }
 
     def __init__(self):
@@ -22,42 +22,18 @@ class GUI:
         self.root.title('Auto Maple')
         icon = tk.PhotoImage(file='assets/icon.png')
         self.root.iconphoto(False, icon)
-        self.root.geometry(GUI.RESOLUTIONS['DEFAULT'])
+        self.root.geometry(GUI.RESOLUTIONS['View'])
         self.root.resizable(False, False)
 
-        # Initialize GUI variables
-        self.routine_var = tk.StringVar()
-
         # Build the GUI
-        self.menu = Menu(self.root)
-        self.root.config(menu=self.menu)
-
         self.navigation = ttk.Notebook(self.root)
 
         self.view = View(self.navigation)
-        self.edit = Edit(self.navigation)
         self.settings = Settings(self.navigation)
 
         self.navigation.pack(expand=True, fill='both')
         self.navigation.bind('<<NotebookTabChanged>>', self._resize_window)
         self.root.focus()
-
-    def set_routine(self, arr):
-        self.routine_var.set(arr)
-
-    def clear_routine_info(self):
-        """
-        Clears information in various GUI elements regarding the current routine.
-        Does not clear Listboxes containing routine Components, as that is handled by Routine.
-        """
-
-        self.view.details.clear_info()
-        self.view.status.set_routine('')
-
-        self.edit.minimap.redraw()
-        self.edit.routine.commands.clear_contents()
-        self.edit.routine.commands.update_display()
-        self.edit.editor.reset()
 
     def _resize_window(self, e):
         """Callback to resize entire Tkinter window every time a new Page is selected."""
