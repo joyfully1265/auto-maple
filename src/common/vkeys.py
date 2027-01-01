@@ -334,6 +334,7 @@ class DryRunBackend:
 
 _backend = SendInputBackend()
 _held = set()  # Key names currently held down through this module
+_facing = None  # The arrow key that turned the character last, or None if unknown
 
 
 def _dump(key, action):
@@ -373,6 +374,7 @@ def enable_two_pc(host=HOST, port=PORT):
 def release_all():
     """Releases every held key. Safe to call at any time, including at exit."""
 
+    global _facing
     try:
         _backend.release_all()
     except Exception as e:
@@ -380,9 +382,22 @@ def release_all():
     for key in list(_held):
         _dump(key, "-")
     _held.clear()
+    _facing = None  # The user may turn the character meanwhile
 
 
 atexit.register(release_all)
+
+
+def is_held(key):
+    """Returns whether KEY is held down through this module."""
+
+    return key in _held
+
+
+def facing():
+    """Returns whether the character faces 'left' or 'right', or None if that is not known."""
+
+    return _facing
 
 
 #################################
@@ -400,6 +415,9 @@ def key_down(key):
     if key not in KEY_MAP.keys():
         print(f"Invalid keyboard input: '{key}'.")
         return
+    global _facing
+    if key in ("left", "right"):
+        _facing = key
     repeated = key in _held
     _held.add(key)
     _backend.key_down(key)

@@ -2,7 +2,7 @@
 
 import tkinter as tk
 from src.gui.interfaces import KeyBindings, KeyEntry
-from src.gui.interfaces import Tab, Frame, LabelFrame
+from src.gui.interfaces import Tab, Frame, Info, LabelFrame
 from src.common import config, utils
 from src.common.interfaces import Configurable
 from src.gui import actions
@@ -26,8 +26,12 @@ class Settings(Tab):
         self.common_bindings = KeyBindings(self.column1, 'In-game Keybindings', config.bot,
                                            hidden=('Potion',))
         self.common_bindings.pack(side=tk.TOP, fill='x', expand=True, pady=(5, 0))
+        self.character = Character(self.column1)
+        self.character.pack(side=tk.TOP, fill='x', expand=True, pady=(5, 0))
         self.potion = Potion(self.column1)
         self.potion.pack(side=tk.TOP, fill='x', expand=True, pady=(5, 0))
+        self.attack = Attack(self.column1)
+        self.attack.pack(side=tk.TOP, fill='x', expand=True, pady=(5, 0))
 
         self.column2 = Frame(self)
         self.column2.grid(row=0, column=2, sticky=tk.N, padx=5, pady=5)
@@ -43,6 +47,107 @@ class Settings(Tab):
         self.class_bindings = KeyBindings(self.column2, f'{class_name} Keybindings', config.bot.command_book)
         self.class_bindings.pack(side=tk.TOP, fill='x', expand=True)
         config.gui.fit_window()
+
+
+class Character(LabelFrame):
+    """Lets the user type the name of their character, whose nametag Capture looks for."""
+
+    def __init__(self, parent, **kwargs):
+        super().__init__(parent, 'Character', **kwargs)
+
+        self.name = tk.StringVar(value=config.capture.config['Character name'])
+
+        row = Frame(self)
+        row.pack(side=tk.TOP, fill='x', expand=True, padx=5, pady=5)
+        label = tk.Entry(row)
+        label.grid(row=0, column=0, sticky=tk.EW)
+        label.insert(0, 'Character name')
+        label.config(state=tk.DISABLED)
+        tk.Entry(row, textvariable=self.name, width=14).grid(row=0, column=1, sticky=tk.EW)
+        tk.Button(row, text='Save', command=self.save, takefocus=False).grid(
+            row=0, column=2, padx=(5, 0))
+        row.columnconfigure(1, weight=1)
+
+    def save(self):
+        self.name.set(self.name.get().strip())
+        config.capture.set_character(self.name.get())
+        print(f"[~] Saved character name '{self.name.get()}'")
+
+
+class AttackSettings(Configurable):
+    DEFAULT_CONFIG = {
+        'Detect and attack': True,
+        'Ignore mobs after an attack': True,
+        'Attacks before ignoring': 1
+    }
+
+
+class Attack(LabelFrame):
+    """
+    Lets the user choose whether the bot attacks mobs, and how many attacks count as a kill. Grayed
+    out without the mob_detector package.
+    """
+
+    MAX_ATTACKS = 5
+
+    def __init__(self, parent, **kwargs):
+        super().__init__(parent, 'Attack', **kwargs)
+
+        # A file that was saved before this option existed has '' here, which counts as on
+        self.settings = AttackSettings('attack')
+        chosen = self.settings.config['Detect and attack'] is not False
+        self.settings.config['Detect and attack'] = chosen
+        config.detect_and_attack = chosen and config.can_detect_monsters
+        self.detect = tk.BooleanVar(value=config.detect_and_attack)
+        row = Frame(self)
+        row.pack(side=tk.TOP, anchor=tk.W, padx=5, pady=(5, 0))
+        detect = tk.Checkbutton(row, text='Detect and attack', variable=self.detect,
+                                command=self._save_detect, takefocus=False)
+        detect.pack(side=tk.LEFT)
+        Info(row, 'Depends on mob_detector module.').pack(side=tk.LEFT)
+
+        self.ignore = tk.BooleanVar(value=self.settings.config['Ignore mobs after an attack'])
+        config.ignore_attacked = self.ignore.get()
+        # This is '' in an older file, too
+        config.attacks_to_ignore = self.settings.config['Attacks before ignoring'] or 1
+        self.settings.config['Attacks before ignoring'] = config.attacks_to_ignore
+        self.attacks = tk.IntVar(value=config.attacks_to_ignore)
+        row = Frame(self)
+        row.pack(side=tk.TOP, anchor=tk.W, padx=5, pady=5)
+        ignore = tk.Checkbutton(row, text='Ignore mobs after', variable=self.ignore,
+                                command=self.save, takefocus=False)
+        ignore.pack(side=tk.LEFT)
+        attacks = tk.OptionMenu(row, self.attacks, *range(1, self.MAX_ATTACKS + 1),
+                                command=lambda _: self.save())
+        attacks.config(takefocus=False)
+        attacks.pack(side=tk.LEFT)
+        hit = tk.Label(row, text='hit')
+        hit.pack(side=tk.LEFT)
+        Info(row, 'When mobs may remain detected in the dying animation.\n'
+                  'The number is how many attacks a mob takes before it is ignored.').pack(
+            side=tk.LEFT)
+
+        if not config.can_detect_monsters:
+            for widget in (detect, ignore, attacks, hit):
+                widget.config(state=tk.DISABLED)
+
+    def _save_detect(self):
+        config.detect_and_attack = self.detect.get()
+        self.settings.config['Detect and attack'] = config.detect_and_attack
+        self.settings.save_config()
+        print(f"[~] Turned detect and attack {'on' if config.detect_and_attack else 'off'}")
+
+    def save(self):
+        config.ignore_attacked = self.ignore.get()
+        self.settings.config['Ignore mobs after an attack'] = config.ignore_attacked
+        config.attacks_to_ignore = self.attacks.get()
+        self.settings.config['Attacks before ignoring'] = config.attacks_to_ignore
+        self.settings.save_config()
+        if config.ignore_attacked:
+            times = 'once' if config.attacks_to_ignore == 1 else f'{config.attacks_to_ignore} times'
+            print(f'[~] The bot attacks each mob {times}, and then ignores it while it dies')
+        else:
+            print('[~] The bot attacks mobs until they are gone')
 
 
 class AlarmSettings(Configurable):

@@ -75,6 +75,15 @@ class Hunter:
         return self.entering or (self.ends_at is not None
                                  and time.time() > self.ends_at - self.TIMER_MARGIN)
 
+    def no_monsters_here(self):
+        """
+        Returns whether there is nothing to attack where the character is: a known map without
+        monsters, such as the entrance of the Proving Fields.
+        """
+
+        place = self.map
+        return config.quanah_world and place is not None and not place.spawns
+
     def leaving_map(self):
         """
         Interrupts the current command, which would otherwise go on in the next map. The notifier

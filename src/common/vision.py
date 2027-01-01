@@ -41,6 +41,26 @@ PLAYER_MASK = cv2.merge([np.uint8(
 # The darkest and brightest BGR color of the marker's yellow inside
 PLAYER_YELLOW = (0, 180, 200), (120, 255, 255)
 
+# How the game draws a nametag: the font, its height in pixels, the box's height, the space in
+# the box to the left and right of the name, and the gray levels of the text and the box
+NAMETAG_FONT = 'Arial'
+NAMETAG_FONT_SIZE = 12
+NAMETAG_HEIGHT = 16
+NAMETAG_LEFT, NAMETAG_RIGHT = 2, 3
+NAMETAG_TEXT, NAMETAG_BOX = 245, 50
+
+# In recorded gameplay other text scored up to 0.68 for long names, but up to 0.89 for names
+# whose nametag is narrower than NAMETAG_SHORT, which can be part of another word
+NAMETAG_THRESHOLD = 0.75
+NAMETAG_SHORT = 50
+NAMETAG_SHORT_THRESHOLD = 0.9
+
+# The distance between the character's feet and the top of the nametag
+NAMETAG_GAP = 3
+
+# How far around its last position the nametag is looked for first
+NAMETAG_RADIUS = 60
+
 # The size of the game window that the positions of the timer and the HP bar below are for
 UI_WIDTH, UI_HEIGHT = 1024, 768
 
@@ -322,6 +342,103 @@ def _find_player_at_edge(gray, threshold):
     if centre is None:
         return None
     return int(round(centre[0])), int(round(centre[1]))
+
+
+def draw_nametag(name):
+    """
+    Draws the nametag of the character called NAME like the game does.
+    :param name:    The character's name.
+    :return:        The template for find_nametag(), or None if NAME is empty.
+    """
+
+    import win32con
+    import win32gui
+    import win32ui
+
+    if not name:
+        return None
+    screen = win32gui.GetDC(0)
+    source = win32ui.CreateDCFromHandle(screen)
+    dc = source.CreateCompatibleDC()
+    bitmap = win32ui.CreateBitmap()
+    try:
+        dc.SelectObject(win32ui.CreateFont({
+            'name': NAMETAG_FONT,
+            'height': -NAMETAG_FONT_SIZE,
+            'weight': win32con.FW_NORMAL,
+            'quality': win32con.NONANTIALIASED_QUALITY
+        }))
+        width = dc.GetTextExtent(name)[0] + NAMETAG_LEFT + NAMETAG_RIGHT
+        bitmap.CreateCompatibleBitmap(source, width, NAMETAG_HEIGHT)
+        dc.SelectObject(bitmap)
+        dc.FillSolidRect((0, 0, width, NAMETAG_HEIGHT), 0)
+        dc.SetTextColor(0xFFFFFF)
+        dc.TextOut(NAMETAG_LEFT, 0, name)
+        pixels = np.frombuffer(bitmap.GetBitmapBits(True), np.uint8)
+    finally:
+        dc.DeleteDC()
+        win32gui.ReleaseDC(0, screen)
+        if bitmap.GetHandle():
+            win32gui.DeleteObject(bitmap.GetHandle())
+    text = pixels.reshape(NAMETAG_HEIGHT, width, 4)[:, :, 0] > 0
+    return np.where(text, NAMETAG_TEXT, NAMETAG_BOX).astype(np.uint8)
+
+
+def find_nametag(frame, template, last=None):
+    """
+    Finds the character in the game window by the nametag under their feet.
+    :param frame:       A BGR frame of the game window.
+    :param template:    The character's nametag from draw_nametag(), or None.
+    :param last:        Where the character was in the previous frame, if known. Looking
+                        around there first is much faster than searching the whole frame.
+    :return:            The position of the character's feet in FRAME's pixels, or None if
+                        the nametag is hidden or not there.
+    """
+
+    if template is None:
+        return None
+    height, width = template.shape
+    if height > frame.shape[0] or width > frame.shape[1]:
+        return None
+    threshold = NAMETAG_SHORT_THRESHOLD if width < NAMETAG_SHORT else NAMETAG_THRESHOLD
+
+    tag = None
+    if last is not None:
+        tag = _match_nametag(frame, template, last[0] - width // 2, last[1] + NAMETAG_GAP,
+                             NAMETAG_RADIUS, threshold)
+    if tag is None:
+        # At half the height the search takes about half the time and still ranks the nametag
+        # among the best few spots, which are then compared at full size
+        half = cv2.resize(to_gray(frame), None, fx=1, fy=0.5, interpolation=cv2.INTER_AREA)
+        half_tag = cv2.resize(template, None, fx=1, fy=0.5, interpolation=cv2.INTER_AREA)
+        result = cv2.matchTemplate(half, half_tag, cv2.TM_CCOEFF_NORMED)
+        for _ in range(8):
+            _, _, _, (x, y) = cv2.minMaxLoc(result)
+            tag = _match_nametag(frame, template, x, y * 2, 3, threshold)
+            if tag is not None:
+                break
+            result[max(0, y - 2):y + 3, max(0, x - 4):x + 5] = -1
+    if tag is None:
+        return None
+    return tag[0] + width // 2, tag[1] - NAMETAG_GAP
+
+
+def _match_nametag(frame, template, x, y, radius, threshold):
+    """
+    Returns the nametag's top-left corner in FRAME if it is at most RADIUS pixels from (X, Y),
+    otherwise None.
+    """
+
+    height, width = template.shape
+    left, top = max(0, x - radius), max(0, y - radius)
+    area = frame[top:max(0, y + radius + height), left:max(0, x + radius + width)]
+    if area.shape[0] < height or area.shape[1] < width:
+        return None
+    result = cv2.matchTemplate(to_gray(area), template, cv2.TM_CCOEFF_NORMED)
+    _, score, _, loc = cv2.minMaxLoc(result)
+    if score < threshold:
+        return None
+    return left + loc[0], top + loc[1]
 
 
 def game_area(frame):

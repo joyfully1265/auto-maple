@@ -5,6 +5,7 @@ import time
 from src.common import config, log, vkeys
 from src.modules.bot import Bot
 from src.modules.capture import Capture
+from src.modules.monsters import Monsters
 from src.modules.notifier import Notifier
 from src.modules.listener import Listener
 from src.modules.gui import GUI
@@ -48,6 +49,7 @@ config.rune = args.rune
 
 bot = Bot()
 capture = Capture(use_d3dshot=args.d3dshot, fps=args.fps)
+monsters = Monsters()
 notifier = Notifier()
 listener = Listener()
 
@@ -58,6 +60,8 @@ while not bot.ready:
 capture.start()
 while not capture.ready:
     time.sleep(0.01)
+
+monsters.start()
 
 notifier.start()
 while not notifier.ready:

@@ -7,6 +7,7 @@ import traceback
 from collections import namedtuple
 import numpy as np
 from src.common import config, log, vision
+from src.common.interfaces import Configurable
 
 user32 = ctypes.windll.user32
 user32.SetProcessDPIAware()
@@ -23,12 +24,16 @@ PT_HEIGHT, PT_WIDTH = vision.PT_HEIGHT, vision.PT_WIDTH
 Snapshot = namedtuple("Snapshot", ("number", "time", "position", "found"))
 
 
-class Capture:
+class Capture(Configurable):
     """
     A class that tracks player position and various in-game events. It constantly updates
     the config module with information regarding these events. It also annotates and
     displays the minimap in a pop-up window.
     """
+
+    DEFAULT_CONFIG = {
+        'Character name': ''
+    }
 
     MAX_FPS = 200
     IDLE_FPS = 30       # With d3dshot, while the bot is off
@@ -44,6 +49,7 @@ class Capture:
                                 None: always MAX_FPS.
         """
 
+        super().__init__('character')
         config.capture = self
 
         self.use_d3dshot = use_d3dshot
@@ -58,6 +64,7 @@ class Capture:
         self.moved_at = 0  # When the player was last seen to have moved, as in time.time()
         self.minimap_ratio = 1
         self.minimap_sample = None
+        self.nametag = vision.draw_nametag(self.config['Character name'])
         self.minimap_rect = None  # ((left, top), (right, bottom)) inside the window
         self.grabber = None
         self.fast_reasons = set()  # What needs MAX_FPS now: "rune"
@@ -79,6 +86,13 @@ class Capture:
             "[~] Started video capture" + (" (mss)" if self.use_mss else " (d3dshot)")
         )
         self.thread.start()
+
+    def set_character(self, name):
+        """Saves NAME as the character's name and looks for its nametag from now on."""
+
+        self.nametag = vision.draw_nametag(name)
+        self.config['Character name'] = name
+        self.save_config()
 
     def rune_capture(self, on):
         """
@@ -192,6 +206,8 @@ class Capture:
 
         warned = False
         while True:
+            config.player_screen_pos = None
+
             # Calibrate screen capture
             if not self._update_window():
                 if not warned:
@@ -247,6 +263,9 @@ class Capture:
                     if config.routine.records_layout():
                         config.layout.watch(config.player_pos, self.frame_time, width)
 
+                # Determine where the player is in the game window
+                config.player_screen_pos = self._find_in_window(frame)
+
                 # Package display information to be polled by GUI
                 self.minimap = {
                     "minimap": minimap,
@@ -260,6 +279,16 @@ class Capture:
                 if not self.ready:
                     self.ready = True
                 time.sleep(0.001)
+
+    def _find_in_window(self, frame):
+        """
+        Returns the player's position in the game window, or None. Only looks for it while the bot
+        is enabled, as nothing needs it otherwise and the search is slow if the nametag is hidden.
+        """
+
+        if not config.enabled:
+            return None
+        return vision.find_nametag(frame, self.nametag, config.player_screen_pos)
 
     def _find_minimap(self):
         """Returns ((left, top), (right, bottom)) of the minimap in the newest frame, or None."""

@@ -3,6 +3,7 @@
 import math
 import re
 import time
+from collections import namedtuple
 from src.common import config, log, settings, utils
 from src.common.vkeys import key_down, key_up, press
 
@@ -493,16 +494,20 @@ class Air:
     """Keeps track of the current jump, if the command book calls jump_starts before its jumps."""
 
     jumping = False  # Whether the player jumped and has not been seen standing since
+    attacked = False  # Whether they attacked in mid-air, which can hold them up there
     takeoff = 0  # The height at which they stood before the jump
     landed = (0, 0)  # When wait_for_landing last saw them standing, and at which height
 
 
 def jump_starts():
     """
-    Should be called right before the player jumps while standing.
+    Should be called right before the player jumps while standing. The bot does not attack from then
+    until the attacker's release() or wait_for_landing is called, which should be as soon as the
+    last jump key is down.
     """
 
-    Air.jumping = True
+    config.bot.attacker.hold()
+    Air.jumping, Air.attacked = True, False
     Air.takeoff = config.player_pos[1]
 
 
@@ -516,6 +521,7 @@ def wait_for_landing(duration=0.0):
     same in several new captures.
     """
 
+    config.bot.attacker.release()
     pixel = 1 / config.capture.minimap_sample.shape[1]
     start = time.time()
     previous = snapshot = config.capture.snapshot
@@ -533,6 +539,8 @@ def wait_for_landing(duration=0.0):
             still = 0.15
         elif y >= Air.takeoff - 1.5 * pixel:
             still = 0.08
+        elif Air.attacked:
+            still = 0.5
         else:
             # Just past the top of a jump, the height stays the same for up to 0.13 seconds
             still = 0.18 if fell else 0.35
@@ -558,11 +566,28 @@ def stand(can_slide=False):
         wait_for_landing()
 
 
+# How far an attack reaches from the character's feet, in game pixels: to the front, to the back,
+# up and down
+Area = namedtuple('Area', ('front', 'back', 'up', 'down'))
+
+# An attack that the bot uses by itself when a monster is in its AREA. A command book lists them in
+# ATTACKS. KEY is the name of its key binding, TIME how many seconds the character cannot jump or
+# walk after the key press, COOLDOWN how many seconds until it can be used again, and MONSTERS how
+# many it hits. A FREE one is pressed together with every other attack once it is ready, and takes no
+# time of its own then
+Skill = namedtuple('Skill', ('key', 'area', 'time', 'cooldown', 'monsters', 'free'),
+                   defaults=(0, 8, False))
+
+
 #############################
 #       Shared Commands     #
 #############################
 class Command(Component):
     id = 'Command Superclass'
+
+    # Whether the bot may attack monsters in range while this command runs, and turn around for that
+    auto_attack = False
+    can_turn = False
 
     # Whether the log shows that this command starts. Moves log each of their steps instead
     logged = True
@@ -580,7 +605,11 @@ class Command(Component):
             tag = 'ROUTINE' if shared else config.bot.command_book.name.upper()
             name = details if self.kwargs.get('type') else [self.id] + details
             log.decision(tag, '{} {}', config.player_pos, ' '.join(name))
-        self.main()
+        previous = config.bot.attacker.begin(self)
+        try:
+            self.main()
+        finally:
+            config.bot.attacker.end(previous)
 
     def __str__(self):
         variables = self.__dict__
@@ -604,6 +633,7 @@ class FreeCommand(Command):
 class Move(PointCommand):
     """Moves to a given position using the shortest path based on the current Layout."""
 
+    auto_attack = True
     logged = False
 
     def __init__(self, x, y, max_steps=15):
@@ -704,6 +734,8 @@ def step(direction, target):
 class Wait(FreeCommand):
     """Waits for a set amount of time."""
 
+    auto_attack = can_turn = True
+
     def __init__(self, duration):
         super().__init__(locals())
         self.duration = float(duration)
@@ -727,7 +759,9 @@ class Rest(FreeCommand):
 
 
 class Walk(PointCommand):
-    """Walks in the given direction for a set amount of time."""
+    """Walks in the given direction for a set amount of time, not counting attacks on the way."""
+
+    auto_attack = True
 
     def __init__(self, direction, duration):
         super().__init__(locals())
@@ -736,7 +770,12 @@ class Walk(PointCommand):
 
     def main(self):
         key_down(self.direction)
-        time.sleep(self.duration)
+        left = self.duration
+        while config.enabled and left > 0:
+            start = time.time()
+            time.sleep(min(left, 0.02))
+            if not config.bot.attacker.is_busy():
+                left -= time.time() - start
         key_up(self.direction)
         time.sleep(0.05)
 

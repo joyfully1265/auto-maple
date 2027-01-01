@@ -30,6 +30,9 @@ usbloopback = [
 rune-solver = [
     "rune-solver @ git+https://github.com/joyfully1265/rune_solver.git",
 ]
+mob-detector = [
+    "mob-detector @ git+https://github.com/joyfully1265/mob_detector.git",
+]
 
 [tool.setuptools]
 py-modules = ["main"]

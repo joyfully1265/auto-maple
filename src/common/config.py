@@ -16,6 +16,20 @@ DEBUG_DIR = '../debug'
 # The player's position relative to the minimap
 player_pos = (0, 0)
 
+# The position of the player's feet in the game window in pixels, found by their nametag, or
+# None while the nametag is hidden, no character name is set or the bot is not running. Routines
+# use player_pos.
+player_screen_pos = None
+
+# The boxes of the monsters in the game window in pixels, as a list of (left, top, right, bottom),
+# or None while the bot is not running or where there cannot be any. The list is empty if there are
+# none.
+monsters = None
+
+# The picture with these monsters as a Sighting, which also has the character's place in it (see
+# monsters.py), or None whenever MONSTERS is
+sighting = None
+
 # Describes whether the main bot loop is currently running or not
 enabled = False
 
@@ -38,6 +52,17 @@ quanah_map = 693106701
 # Press the potion key when HP is at or below this percentage, or None: do not (Settings tab)
 potion_threshold = None
 
+# Whether the mob_detector package is installed and its model could be loaded
+can_detect_monsters = False
+
+# Whether the bot looks for monsters and attacks them (Settings tab)
+detect_and_attack = True
+
+# Whether the bot ignores a monster for a moment after attacking it, as if it was dead (Settings tab)
+ignore_attacked = True
+
+# How many attacks a monster takes before that (Settings tab)
+attacks_to_ignore = 1
 
 # Whether the notifier plays the siren in dangerous events (Settings tab)
 alarm_sound = True

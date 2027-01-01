@@ -9,6 +9,7 @@ import importlib
 import traceback
 from os.path import splitext, basename
 from src.common import config, log, utils, vision, vkeys
+from src.modules.attacker import Attacker
 from src.modules.hunter import Hunter
 from src.routine import components
 from src.routine.routine import MainRoutine
@@ -111,6 +112,7 @@ class Bot(Configurable):
 
         config.routine = MainRoutine()
         self.hunter = Hunter()
+        self.attacker = Attacker()
 
         self.ready = False
         self.thread = threading.Thread(target=self._main)
@@ -125,6 +127,7 @@ class Bot(Configurable):
         print('[~] Started main bot loop')
         self.thread.start()
         threading.Thread(target=self._use_potions, daemon=True).start()
+        self.attacker.start()
 
     def _use_potions(self):
         """
