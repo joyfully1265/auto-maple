@@ -27,6 +27,10 @@ OTHER_TEMPLATE = cv2.cvtColor(other_filtered, cv2.COLOR_BGR2GRAY)
 # The Elite Boss's warning sign
 ELITE_TEMPLATE = cv2.imread('assets/elite_template.jpg', 0)
 
+# The window that counts down to a follow figure: its title and first message only, since
+# pop-ups can cover the lower part
+FOLLOW_FIGURE_TEMPLATE = cv2.imread('assets/follow_figure_bg_template.png', 0)[:145]
+
 
 def find_runes(minimap):
     """Returns the pixel positions of all rune symbols on MINIMAP."""
@@ -69,11 +73,22 @@ class Notifier:
         prev_others = 0
         rune_start_time = time.time()
         while True:
-            if config.enabled:
+            if config.bot.follow_figure_failed:
+                # The bot keeps the character alive until the alert is stopped
+                self._alert('siren', 'follow figure not solved', volume=1.0, stop_bot=False)
+                config.bot.follow_figure_failed = False
+            if config.enabled and not config.bot.follow_figure_active:
                 frame = config.capture.frame
                 height, width, _ = frame.shape
                 display = config.capture.minimap
                 minimap = display['minimap']
+
+                # Check for a follow figure about to start
+                if config.follow_figure and \
+                        utils.multi_match(frame, FOLLOW_FIGURE_TEMPLATE, threshold=0.9):
+                    print('[!] Follow figure found, stopped the routine')
+                    config.bot.follow_figure_found()
+                    continue
 
                 # The screen turns black and other players show up when the map changes
                 if config.bot.hunter.map_may_change():
@@ -137,23 +152,29 @@ class Notifier:
             self.rune_seen = now
         return now - self.rune_seen > self.RUNE_GONE_TIME
 
-    def _alert(self, name, reason, volume=0.75):
+    def _alert(self, name, reason, volume=0.75, stop_bot=True):
         """
         Plays an alert to notify user of a dangerous event, REASON in the log. Stops the alert
-        once the key bound to 'Start/stop' is pressed. Without the alarm sound (Settings tab), there
-        is nothing to stop, so the bot can be started again at once.
+        once the key bound to 'Start/stop' is pressed. The bot stops right away,
+        or together with the alert if STOP_BOT is False. Without the alarm sound (Settings tab),
+        there is nothing to stop, so a bot that stopped right away can be started again at once.
         """
 
-        config.enabled = False
-        log.stopped(reason)
-        if not config.alarm_sound:
-            return
+        if stop_bot:
+            config.enabled = False
+            log.stopped(reason)
+            if not config.alarm_sound:
+                return
         config.listener.enabled = False
-        self.mixer.load(get_alert_path(name))
-        self.mixer.set_volume(volume)
-        self.mixer.play(-1)
+        if config.alarm_sound:
+            self.mixer.load(get_alert_path(name))
+            self.mixer.set_volume(volume)
+            self.mixer.play(-1)
         while not kb.is_pressed(config.listener.config['Start/stop']):
             time.sleep(0.1)
+        config.enabled = False
+        if not stop_bot:
+            log.stopped(reason)
         self.mixer.stop()
         time.sleep(2)
         config.listener.enabled = True

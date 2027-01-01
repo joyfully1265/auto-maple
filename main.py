@@ -16,8 +16,8 @@ parser.add_argument('--d3dshot', action='store_true',
                     help='Capture the screen with d3dshot instead of mss')
 parser.add_argument('--fps', type=int, default=Capture.MAX_FPS, metavar='FPS',
                     help='With --d3dshot: capture at FPS (default: %(default)s), at '
-                         f'{Capture.MAX_FPS} while solving a rune, and at {Capture.IDLE_FPS} while the '
-                         'bot is off')
+                         f'{Capture.MAX_FPS} while solving a rune or while a follow figure is on '
+                         f'screen, and at {Capture.IDLE_FPS} while the bot is off')
 parser.add_argument('--2pc', dest='two_pc', action='store_true',
                     help="Send keyboard and mouse input through usb_loopback (two PC's)")
 parser.add_argument('--hid-host', default=vkeys.HOST,
@@ -33,6 +33,10 @@ parser.add_argument('--debug', action='store_true',
 parser.add_argument('--rune', type=int, choices=(0, 1, 2), default=1,
                     help='0: skip runes, 1: solve them with the TensorFlow model (default), '
                          '2: solve them with the rune_solver package')
+parser.add_argument('--follow-figure', nargs='?', const='gpu', choices=('gpu', 'cpu'),
+                    help='Solve follow figures with the follow_figure package while repeating the last '
+                         'commands, then continue the routine, or play an alert if that fails. '
+                         'Detects on the GPU (default) or the CPU')
 args = parser.parse_args()
 
 if args.debug:
@@ -46,6 +50,7 @@ elif args.two_pc:
     vkeys.use_socket(args.hid_host, args.hid_port)
 
 config.rune = args.rune
+config.follow_figure = args.follow_figure
 
 bot = Bot()
 capture = Capture(use_d3dshot=args.d3dshot, fps=args.fps)

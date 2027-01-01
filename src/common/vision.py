@@ -89,7 +89,7 @@ HP_BOX = (416, 725, 616, 728)
 
 # How much a column of the filled part differs between its strongest and weakest color, and how
 # much brighter the edge at the end of that part is, in green, and how red it is at least. Most
-# things that cover the bar have no such edge
+# things that cover the bar have no such edge, but a follow figure's window can read as 70%
 HP_COLOR = 60
 HP_EDGE = 25
 HP_EDGE_RED = 215

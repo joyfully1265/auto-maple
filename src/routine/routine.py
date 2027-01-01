@@ -695,6 +695,7 @@ class MainRoutine(Routine):
         self.path = ''
         self.name = MainRoutine.UNSAVED
         self.layout = config.layout = Layout('')    # Unnamed until a routine file is loaded or saved
+        config.recent_commands.clear()
         settings.reset()
 
         config.gui.view.cleared = True

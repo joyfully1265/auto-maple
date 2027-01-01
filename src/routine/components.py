@@ -106,6 +106,8 @@ class Point(Component):
                 adjust = config.bot.command_book['adjust']      # TODO: adjust using step('up')?
                 adjust(*self.location).execute()
             for command in self.commands:
+                if config.enabled:
+                    config.recent_commands.append(command)
                 command.execute()
                 if isinstance(command, Rest) and config.bot.hunter.rest_time is not None:
                     break       # The routine starts from the top after the rest

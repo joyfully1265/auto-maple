@@ -1,5 +1,6 @@
 """An interpreter that reads and executes user-created routines."""
 
+import csv
 import os
 import threading
 import time
@@ -7,6 +8,8 @@ import cv2
 import inspect
 import importlib
 import traceback
+import numpy as np
+import keyboard as kb
 from os.path import splitext, basename
 from src.common import config, log, utils, vision, vkeys
 from src.modules.attacker import Attacker
@@ -14,7 +17,7 @@ from src.modules.hunter import Hunter
 from src.routine import components
 from src.routine.routine import MainRoutine
 from src.command_book.command_book import CommandBook
-from src.routine.components import Command, Point
+from src.routine.components import Command, Point, Wait
 from src.common.vkeys import press, click
 from src.common.interfaces import Configurable
 
@@ -60,6 +63,106 @@ def _load_rune_solver():
         return None
 
 
+class FollowFigureReader:
+    """
+    Finds the follow figure mini-game in frames of the game window and holds the shape detector
+    of the follow_figure package. The thresholds are the ones follow_figure cuts its recordings with.
+    """
+
+    # The background's share of the play area while the mini-game is open
+    MIN_TAN = 0.40
+    MIN_TITLE_SCORE = 0.85
+
+    def __init__(self, cpu=False):
+        """
+        :param cpu:     Detect on the CPU, with one view per frame instead of six.
+        """
+
+        from follow_figure.tracker import extract_follow_figure_frames as frames
+        from follow_figure.tracker import shape_segment, tracking
+
+        self.frames = frames
+        self.tracking = tracking
+        self.find_shape = shape_segment.white_shape_bbox
+        self.options = (tracking.FieldSolverOptions(views=('orig',)) if cpu
+                        else tracking.FieldSolverOptions())
+
+        path = str(frames.ROOT / 'res' / 'follow_figure_template.png')
+        title = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+        if title is None:
+            raise FileNotFoundError(path)
+        self.titles = [cv2.resize(title, None, fx=scale, fy=scale)
+                       for scale, _, _ in frames.LAYOUTS]
+
+        self.detector = tracking.Detector(str(frames.ROOT / 'models' / 'follow_figure.onnx'))
+        if cpu:
+            self.detector.session.set_providers(['CPUExecutionProvider'])
+        # The first detection is slow, so do it now instead of during the mini-game
+        width, height = frames.LAYOUTS[0][2]
+        self.detect(np.zeros((height, width, 3), np.uint8))
+
+    def detect(self, area):
+        """Returns the shapes detected in AREA, an image of the play area."""
+
+        return self.detector.detect_views(area, self.options.views, conf=self.options.conf,
+                                          merge=False)
+
+    def is_open(self, area):
+        """Returns whether AREA shows the mini-game, not a pop-up or a black screen."""
+
+        return self.frames.tan_mask(area).mean() >= self.MIN_TAN
+
+    def find_area(self, frame):
+        """Returns the play area in FRAME as (x, y, width, height), or None if it is not open."""
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        best_score, best = self.MIN_TITLE_SCORE, None
+        for title, (_, offset, (w, h)) in zip(self.titles, self.frames.LAYOUTS):
+            result = cv2.matchTemplate(gray, title, cv2.TM_CCOEFF_NORMED)
+            _, score, _, loc = cv2.minMaxLoc(np.nan_to_num(result, nan=-1.0))
+            x, y = loc[0] + offset[0], loc[1] + offset[1]
+            # The countdown pop-up has the same title, but no play area under it
+            if score >= best_score and x + w <= frame.shape[1] and y + h <= frame.shape[0] \
+                    and self.is_open(frame[y:y + h, x:x + w]):
+                best_score, best = score, (x, y, w, h)
+        return best
+
+    @staticmethod
+    def _channels(area, top, bottom, left, right):
+        """Returns the b, g, r channels of a part of AREA, and AREA's size relative to 698x460."""
+
+        h, w = area.shape[:2]
+        part = area[int(top * h):int(bottom * h), int(left * w):int(right * w)].astype(np.int16)
+        return part[..., 0], part[..., 1], part[..., 2], w * h / (698 * 460)
+
+    def countdown_pixels(self, area):
+        """Returns how many pixels of AREA are the countdown's cyan text, for a 698x460 area."""
+
+        b, g, r, scale = self._channels(area, 0, 0.35, 0.25, 0.75)
+        return np.count_nonzero((b > 140) & (b - r > 40) & (g - r > 30)) / scale
+
+    def result_shown(self, area):
+        """Returns whether the yellow banner that ends the mini-game is in AREA."""
+
+        b, g, r, scale = self._channels(area, 0.30, 0.70, 0.20, 0.80)
+        yellow = (r > 200) & (g > 170) & (b < 160) & (r - b > 80)
+        return np.count_nonzero(yellow) / scale > 5000
+
+
+def _load_follow_figure_reader():
+    """
+    Loads the follow_figure package and its detector.
+    :return:    The FollowFigureReader, or None if it could not be loaded.
+    """
+
+    try:
+        print('[~] Loading the follow figure solver')
+        return FollowFigureReader(cpu=config.follow_figure == 'cpu')
+    except Exception as e:
+        print(f'[!] Could not load follow_figure ({e}), follow figures will only play an alert')
+        return None
+
+
 class Bot(Configurable):
     """A class that interprets and executes user-defined routines."""
 
@@ -90,6 +193,17 @@ class Bot(Configurable):
     RUNE_AREA_ROWS = slice(90, 413)
     RUNE_AREA_HALF_WIDTH = 372
 
+    # Where the play areas given to the follow figure solver are saved, like RUNE_DEBUG_DIR
+    FOLLOW_FIGURE_DEBUG_DIR = os.path.join(config.DEBUG_DIR, 'follow_figure')
+
+    # How long to follow the shape before giving up, from when it starts to move
+    FOLLOW_FIGURE_TIMEOUT = 20
+    # How long to wait for the mini-game to start
+    FOLLOW_FIGURE_START_TIMEOUT = 60
+    # Follow the shape anyway if the open window shows no countdown text for this long
+    FOLLOW_FIGURE_NO_TEXT = 3
+    FOLLOW_FIGURE_BOUNDED_FPS = 50
+
     def __init__(self):
         """Loads a user-defined routine on start up and initializes this Bot's main thread."""
 
@@ -101,6 +215,11 @@ class Bot(Configurable):
         self.holding = False            # Whether the routine waits for the player to be found
         self.rune_pos = (0, 0)
         self.rune_closest_pos = (0, 0)      # Location of the Point closest to rune
+        self.follow_figure_active = False   # From when it is found until the bot is done with it
+        self.follow_figure_failed = False   # Whether the notifier has to alert the user
+        self.follow_figure_resume = False   # Whether the routine was running when it was found
+        self.follow_figure_reader = None    # FollowFigureReader, with --follow-figure
+        self.follow_figure_stopped = False  # Whether 'Start/stop' cancelled the solving
         self.command_book = None            # CommandBook instance
         # self.module_name = None
         # self.buff = components.Buff()
@@ -181,11 +300,15 @@ class Bot(Configurable):
             model = _load_rune_model()
         else:
             print('[~] Rune solving skipped (--rune 0)')
+        if config.follow_figure:
+            self.follow_figure_reader = _load_follow_figure_reader()
 
         self.ready = True
         config.listener.enabled = True
         while True:
-            if self.hunter.interrupted:
+            if self.follow_figure_active:
+                self._solve_follow_figure()
+            elif self.hunter.interrupted:
                 self.hunter.resume()
             elif config.enabled and len(config.routine) > 0:
                 if config.quanah_world and not self.hunter.ready():
@@ -214,6 +337,7 @@ class Bot(Configurable):
                     elif model is not None:
                         self._solve_rune(model)
                 if isinstance(element, Command):
+                    config.recent_commands.append(element)
                     time.sleep(0.01)    # Or a routine with only such steps might never rest
                 element.execute()
                 config.routine.step()
@@ -340,6 +464,226 @@ class Bot(Configurable):
             if solution is not None:
                 return solution
         return None
+
+    def follow_figure_found(self):
+        """
+        Interrupts the routine, so that the main loop gets to _solve_follow_figure as soon as
+        the current command has ended. The notifier calls this.
+        """
+
+        config.listener.enabled = False     # Or 'Start/stop' would enable the bot
+        self.follow_figure_resume = True
+        config.enabled = False
+        vkeys.release_all()
+        self.follow_figure_active = True
+
+    def _solve_follow_figure(self):
+        """
+        Solves the follow figure, while another thread repeats the last commands so that the
+        character does not die to mobs. The routine continues afterwards. If it could not be
+        solved, the commands go on until the user stops the notifier's alert, and the bot stops.
+        """
+
+        # Only now, as the interrupted command would have continued if the bot was enabled earlier
+        config.enabled = self.follow_figure_resume
+        done = threading.Event()
+        keys = threading.Thread(target=self._repeat_commands, args=(done,), daemon=True)
+        keys.start()
+        config.capture.follow_figure_capture(True)
+        try:
+            solved = self._run_follow_figure_solver()
+        finally:
+            config.capture.follow_figure_capture(False)
+
+        if not solved and not self.follow_figure_stopped:
+            self.follow_figure_failed = True
+            while self.follow_figure_failed:
+                time.sleep(0.01)
+        done.set()
+        keys.join()
+        if not config.enabled:
+            vkeys.release_all()
+        self.follow_figure_active = False
+        print('[~] ' + ('Continuing the routine' if config.enabled else 'The bot is stopped'))
+
+    @staticmethod
+    def _repeat_commands(done):
+        """
+        Repeats the last commands of the routine until DONE is set or the bot is stopped. Leaves
+        out the ones that go to a position, as the mini-game's window can cover the minimap, Rest,
+        which leaves the map, and the summons, which last longer than the mini-game and would only
+        take time from the attacks. Then attacks the monsters in range, or blindly if none are
+        seen there, as the mini-game's window can cover them.
+        """
+
+        commands = [command for command in config.recent_commands
+                    if command.id.lower() not in ('move', 'adjust', 'rest', 'spearoflight',
+                                                  'erdafountain', 'janusdawn')]
+        attacker = config.bot.attacker
+        while config.enabled and not done.is_set():
+            for command in commands:
+                if done.is_set():
+                    break
+                try:
+                    command.execute()
+                except Exception:
+                    traceback.print_exc()
+            attacker.wait()
+            if not attacker.is_busy():
+                attacker.attack_blindly()
+            time.sleep(0.01)
+
+    def _run_follow_figure_solver(self):
+        """
+        Waits for the follow figure to start and keeps the mouse on its shape until the result
+        shows. The 'Start/stop' key gives up.
+        :return:    Whether it was solved.
+        """
+
+        self.follow_figure_stopped = False
+        reader = self.follow_figure_reader
+        if reader is None:
+            return False
+
+        finished = False
+        frames, points = [], []
+        config.listener.enabled = False
+        try:
+            rect = self._wait_for_follow_figure(reader)
+            if rect is not None:
+                print('[~] Solving follow figure')
+                finished = self._follow_shape(reader, rect, frames, points)
+        except Exception:
+            finished = False
+            traceback.print_exc()
+        finally:
+            while kb.is_pressed(config.listener.config['Start/stop']):
+                time.sleep(0.01)
+            config.listener.enabled = True
+
+        if self.follow_figure_stopped:
+            print('[~] Follow figure cancelled')
+        elif finished:
+            # The yellow banner said "SUCCESS!" in all 18 recordings that show one. What a fail
+            # looks like is not known.
+            print('[~] Follow figure solved')
+        else:
+            print('[!] Follow figure not solved')
+        if frames:
+            threading.Thread(target=self._save_follow_figure, args=(frames, points, finished),
+                             daemon=True).start()
+        return finished
+
+    def _save_follow_figure(self, frames, points, finished):
+        """
+        Saves FRAMES as lossless images in a new folder under "success" or "fail", freeing each
+        one once written, and POINTS, where the mouse went, as points.csv. follow_figure can
+        track the folder again, and its own points.csv has the same columns.
+        """
+
+        folder = os.path.join(self.FOLLOW_FIGURE_DEBUG_DIR, 'success' if finished else 'fail',
+                              time.strftime('%Y-%m-%d_%H-%M-%S'))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, 'points.csv'), 'w', newline='') as file:
+            rows = csv.writer(file)
+            rows.writerow(('frame', 'x', 'y'))
+            rows.writerows((f'{i:04d}.png', x, y) for i, x, y in points)
+        for i in range(len(frames)):
+            cv2.imwrite(os.path.join(folder, f'{i:04d}.png'), frames[i],
+                        [cv2.IMWRITE_PNG_COMPRESSION, 1])
+            frames[i] = None
+
+    def _follow_figure_frames(self, seconds, interval):
+        """
+        Yields a new BGR frame of the game window every INTERVAL seconds, for SECONDS seconds
+        or until the 'Start/stop' key is pressed.
+        """
+
+        last = None
+        next_time = 0
+        end = time.time() + seconds
+        while time.time() < end:
+            if kb.is_pressed(config.listener.config['Start/stop']):
+                self.follow_figure_stopped = True
+                config.enabled = False
+                log.stopped('Start/stop was pressed')
+                return
+            frame = config.capture.frame
+            if frame is last or time.time() < next_time:
+                time.sleep(0.001)
+                continue
+            last = frame
+            next_time = time.time() + interval
+            yield np.ascontiguousarray(frame[:, :, :3])     # mss frames have a 4th channel
+
+    def _wait_for_follow_figure(self, reader):
+        """
+        Waits until the mini-game's window is open and the countdown text in it is gone.
+        Returns the play area as (x, y, width, height), or None if it never started.
+        """
+
+        opened = last_text = None
+        text_frames = 0
+        for frame in self._follow_figure_frames(self.FOLLOW_FIGURE_START_TIMEOUT, 0.1):
+            rect = reader.find_area(frame)
+            if rect is None:
+                continue
+            now = time.time()
+            opened = opened or now
+            x, y, w, h = rect
+            text = reader.countdown_pixels(frame[y:y + h, x:x + w])
+            if text > 3500:         # Large text: follow_figure's recordings start here
+                return rect
+            if text > 150:
+                last_text = now
+                text_frames += 1
+            elif text_frames >= 5 and now - last_text >= 0.2:
+                return rect
+            elif text_frames < 5 and now - (last_text or opened) >= self.FOLLOW_FIGURE_NO_TEXT:
+                return rect
+        return None
+
+    def _follow_shape(self, reader, rect, frames, points):
+        """
+        Keeps the mouse on the shape in the play area RECT. The shape is white at first, which
+        tells it from the decoys. As it fades, the solver tells it by its motion.
+        Adds each image of the play area to FRAMES, as the solver gets it, without the cursor,
+        and each point on the shape to POINTS, as (index in FRAMES, x, y).
+        Returns whether the result showed up before FOLLOW_FIGURE_TIMEOUT, once the window has
+        closed, since it can cover the minimap.
+        """
+
+        x, y, w, h = rect
+        solver = None
+        finished = False
+        fill = reader.frames.TemporalFill()
+        for frame in self._follow_figure_frames(self.FOLLOW_FIGURE_TIMEOUT,
+                                                1 / self.FOLLOW_FIGURE_BOUNDED_FPS):
+            area = frame[y:y + h, x:x + w]
+            if not reader.is_open(area):
+                if finished:
+                    return True
+                continue
+            finished = finished or reader.result_shown(area)
+            if finished:
+                continue
+            # The game's cursor covers part of the shape, so paint the background over it
+            area = fill.remove(area)[0]
+            frames.append(area.copy())
+            if solver is None:
+                shape = reader.find_shape(area)
+                if shape is None:
+                    continue
+                solver = reader.tracking.FieldHypothesisSolver(reader.options)
+                solver.seed(shape)
+            point = solver.solve(reader.detect(area), w, h)
+            point = min(max(int(point[0]), 0), w - 1), min(max(int(point[1]), 0), h - 1)
+            points.append((len(frames) - 1, *point))
+            target = (config.capture.window['left'] + x + point[0],
+                      config.capture.window['top'] + y + point[1])
+            # The backend directly: vkeys.move_mouse only works while the bot is enabled
+            vkeys.get_backend().move_mouse(target)
+        return finished
 
     @utils.run_if_enabled
     def _solve_rune(self, model):

@@ -44,7 +44,7 @@ class Capture(Configurable):
 
         :param use_d3dshot:     Capture with d3dshot instead of mss.
         :param fps:             With d3dshot, capture at this rate except while
-                                rune_capture() is on
+                                rune_capture() or follow_figure_capture() is on
                                 (MAX_FPS), or while the bot is off (IDLE_FPS).
                                 None: always MAX_FPS.
         """
@@ -67,7 +67,7 @@ class Capture(Configurable):
         self.nametag = vision.draw_nametag(self.config['Character name'])
         self.minimap_rect = None  # ((left, top), (right, bottom)) inside the window
         self.grabber = None
-        self.fast_reasons = set()  # What needs MAX_FPS now: "rune"
+        self.fast_reasons = set()  # What needs MAX_FPS now: "rune", "follow_figure"
         self.fast_lock = threading.Lock()
         self.idle = False
         self.active_at = time.time()  # When the capture last had a reason not to be idle
@@ -102,9 +102,17 @@ class Capture(Configurable):
 
         self._fast_capture("rune", on)
 
+    def follow_figure_capture(self, on):
+        """
+        Same as rune_capture(), while a follow figure is on screen.
+        """
+
+        self._fast_capture("follow_figure", on)
+
     def _fast_capture(self, reason, on):
         """
-        Captures at MAX_FPS until every REASON that was switched on is off again.
+        Captures at MAX_FPS until every REASON that was switched on is off again, since a
+        follow figure can show up in the middle of a rune.
         """
 
         if self.fps is None or self.grabber is None:

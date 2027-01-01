@@ -1,5 +1,7 @@
 """A collection of variables shared across multiple modules."""
 
+from collections import deque
+
 
 #########################
 #       Constants       #
@@ -42,6 +44,10 @@ path = []
 # How to solve runes (--rune). 0: skip them, 1: TensorFlow model, 2: rune_solver package
 rune = 1
 
+# Whether to stop the routine and solve follow figures, or play an alert if that fails
+# (--follow-figure). None: off, 'gpu' or 'cpu': on, and what the shapes are detected on
+follow_figure = None
+
 # Whether the character is in Quanah world (Quanah tab). The bot then goes back into the map when
 # the "Time Left" timer runs out
 quanah_world = False
@@ -66,6 +72,9 @@ attacks_to_ignore = 1
 
 # Whether the notifier plays the siren in dangerous events (Settings tab)
 alarm_sound = True
+
+# Repeated during a follow figure, so that the character stays alive
+recent_commands = deque(maxlen=10)
 
 
 #############################

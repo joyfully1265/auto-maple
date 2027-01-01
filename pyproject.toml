@@ -30,6 +30,9 @@ usbloopback = [
 rune-solver = [
     "rune-solver @ git+https://github.com/joyfully1265/rune_solver.git",
 ]
+follow-figure = [
+    "follow-figure @ git+https://github.com/joyfully1265/follow_figure.git",
+]
 mob-detector = [
     "mob-detector @ git+https://github.com/joyfully1265/mob_detector.git",
 ]
