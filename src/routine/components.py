@@ -106,6 +106,8 @@ class Point(Component):
                 adjust(*self.location).execute()
             for command in self.commands:
                 command.execute()
+                if isinstance(command, Rest) and config.bot.hunter.rest_time is not None:
+                    break       # The routine starts from the top after the rest
             self._start_interval()
         self._increment_counter()
 
@@ -708,6 +710,20 @@ class Wait(FreeCommand):
 
     def main(self):
         time.sleep(self.duration)
+
+
+class Rest(FreeCommand):
+    """
+    Goes to 'Proving Fields: Entrance' of Quanah world, rests there for DURATION seconds and goes
+    back in, where the routine starts from the top. Needs 'Quanah world' in the Quanah tab.
+    """
+
+    def __init__(self, duration):
+        super().__init__(locals())
+        self.duration = float(duration)
+
+    def main(self):
+        config.bot.hunter.rest(self.duration)
 
 
 class Walk(PointCommand):

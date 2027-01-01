@@ -9,6 +9,7 @@ import traceback
 from os.path import splitext, basename
 from src.common import config, log, utils, vision, vkeys
 from src.detection import detection
+from src.modules.hunter import Hunter
 from src.routine import components
 from src.routine.routine import MainRoutine
 from src.command_book.command_book import CommandBook
@@ -61,6 +62,7 @@ class Bot(Configurable):
         #     self.command_book[c.__name__.lower()] = c
 
         config.routine = MainRoutine()
+        self.hunter = Hunter()
 
         self.ready = False
         self.thread = threading.Thread(target=self._main)
@@ -128,7 +130,11 @@ class Bot(Configurable):
         self.ready = True
         config.listener.enabled = True
         while True:
-            if config.enabled and len(config.routine) > 0:
+            if self.hunter.interrupted:
+                self.hunter.resume()
+            elif config.enabled and len(config.routine) > 0:
+                if config.quanah_world and not self.hunter.ready():
+                    continue
                 if not self._player_visible():
                     time.sleep(0.05)
                     continue

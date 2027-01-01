@@ -305,6 +305,20 @@ def press(key, n, down_time=0.05, up_time=0.1):
 
 
 @utils.run_if_enabled
+def move_mouse(position):
+    """
+    Moves the mouse cursor to POSITION without clicking.
+    :param position:    The (x, y) screen position to move to.
+    :return:            None
+    """
+
+    if use_socket_mouse_sender:
+        _mouse().move_mouse_absolute(*position)
+    else:
+        win32api.SetCursorPos(position)
+
+
+@utils.run_if_enabled
 def click(position, button='left'):
     """
     Simulate a mouse click with BUTTON at POSITION.

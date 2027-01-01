@@ -35,7 +35,7 @@ class CommandBook(Configurable):
 
         new_step = components.step
         new_cb = {}
-        for c in (components.Wait, components.Walk, components.Fall,
+        for c in (components.Wait, components.Rest, components.Walk, components.Fall,
                   components.ErdaFountain, components.JanusDawn):
             new_cb[c.__name__.lower()] = c
 

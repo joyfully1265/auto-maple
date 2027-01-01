@@ -1,0 +1,1 @@
+{"id": 693100006, "name": "Quanah: Proving Fields: Entrance", "center": [1029, 512], "floors": [[-929, 956, 328], [-51, 710, 234]], "portals": [{"name": "out00", "x": -699, "y": 324, "to": 693100001, "to_portal": "east00"}, {"name": "in01", "x": 332, "y": 235}, {"name": "in02", "x": 611, "y": 233}, {"name": "in00", "x": 63, "y": 232}], "ropes": [], "spawns": []}

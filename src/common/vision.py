@@ -47,6 +47,22 @@ UI_WIDTH, UI_HEIGHT = 1024, 768
 # The thickness of the window's left border and title bar, if it has them
 WINDOW_LEFT, WINDOW_TOP = 8, 31
 
+# The "Time Left" timer of Quanah world, as (left, top, right, bottom), and the left edges of its
+# digits (minutes, seconds) inside it
+TIMER_BOX = (489, 69, 594, 99)
+TIMER_DIGITS = (0, 20, 67, 88)
+
+# The middle of each segment of a digit, as (left, top, right, bottom) inside the digit, and
+# which segments are lit for 0 to 9: top, upper left, upper right, middle, lower left, lower
+# right, bottom
+TIMER_SEGMENTS = ((5, 1, 12, 3), (1, 5, 4, 12), (13, 5, 16, 12), (5, 14, 12, 16),
+                  (1, 18, 4, 25), (13, 18, 16, 25), (5, 27, 12, 29))
+TIMER_LIT = ('1110111', '0010010', '1011101', '1011011', '0111010', '1101011', '1101111',
+             '1010010', '1111111', '1111011')
+
+# The red levels above which a segment is lit, and below which it is not
+TIMER_ON, TIMER_OFF = 170, 110
+
 # The rows of the HP bar just below its numbers, as (left, top, right, bottom). The key slots can
 # cover its right end, from about 75%
 HP_BOX = (416, 725, 616, 728)
@@ -207,6 +223,17 @@ def find_minimap(frame):
     return mm_tl, mm_br
 
 
+def shows_minimap_frame(frame):
+    """
+    Returns whether the minimap's white frame is fully visible. While the screen fades in after a
+    map change it is still too dark, and find_minimap may take something else for the minimap.
+    """
+
+    gray = to_gray(frame)
+    left, top = _best_corner(gray, MM_TL_TEMPLATE)
+    return _follow_frame(gray, (left + MINIMAP_BOTTOM_BORDER, top + MINIMAP_TOP_BORDER)) is not None
+
+
 def crop(frame, rect):
     """Crops FRAME to RECT, given as ((left, top), (right, bottom))."""
 
@@ -348,6 +375,49 @@ def read_hp(frame):
             return 100 * end / len(columns)
         return None
     return None
+
+
+def read_timer(frame):
+    """
+    Reads the "Time Left" timer of Quanah world.
+    :param frame:   A BGR frame of the game window.
+    :return:        The seconds left, or None if the timer is not there or not clear.
+    """
+
+    size = TIMER_BOX[2] - TIMER_BOX[0], TIMER_BOX[3] - TIMER_BOX[1]
+    for area in _ui_areas(frame, TIMER_BOX):
+        if area.shape[1::-1] != size:
+            area = cv2.resize(area, size, interpolation=cv2.INTER_LINEAR)
+        seconds = _read_timer_digits(area)
+        if seconds is not None:
+            return seconds
+    return None
+
+
+def _read_timer_digits(area):
+    """Returns the seconds that the timer in AREA shows, or None if it is not clear."""
+
+    digits = []
+    for i, x in enumerate(TIMER_DIGITS):
+        lit = ''
+        for left, top, right, bottom in TIMER_SEGMENTS:
+            level = area[top:bottom, x + left:x + right, 2].mean()
+            if TIMER_OFF <= level <= TIMER_ON:
+                return None
+            lit += '1' if level > TIMER_ON else '0'
+        if i == 0 and '1' not in lit:
+            lit = TIMER_LIT[0]      # Under 10 minutes the first digit is dark
+        if lit not in TIMER_LIT:
+            return None
+        digits.append(TIMER_LIT.index(lit))
+    minutes, seconds = digits[0] * 10 + digits[1], digits[2] * 10 + digits[3]
+    return minutes * 60 + seconds if seconds < 60 else None
+
+
+def is_black(frame):
+    """Returns whether the screen is black, or nearly, such as when it fades out between two maps."""
+
+    return np.count_nonzero(to_gray(frame) < 15) / (frame.shape[0] * frame.shape[1]) > 0.9
 
 
 def to_relative(point, minimap):

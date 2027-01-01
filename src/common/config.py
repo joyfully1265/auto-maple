@@ -25,6 +25,13 @@ started_at = None
 # Represents the current shortest path that the bot is taking
 path = []
 
+# Whether the character is in Quanah world (Quanah tab). The bot then goes back into the map when
+# the "Time Left" timer runs out
+quanah_world = False
+
+# The id of the map with monsters that the bot goes to (Quanah tab). 693106701 is 'Basic 3'
+quanah_map = 693106701
+
 # Press the potion key when HP is at or below this percentage, or None: do not (Settings tab)
 potion_threshold = None
 

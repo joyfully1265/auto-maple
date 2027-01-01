@@ -1,12 +1,11 @@
 """A module for detecting and notifying the user of dangerous in-game events."""
 
-from src.common import config, log, utils
+from src.common import config, log, utils, vision
 import time
 import os
 import cv2
 import pygame
 import threading
-import numpy as np
 import keyboard as kb
 from src.routine.components import Point
 
@@ -46,7 +45,6 @@ class Notifier:
         self.thread = threading.Thread(target=self._main)
         self.thread.daemon = True
 
-        self.room_change_threshold = 0.9
         self.rune_alert_delay = 270         # 4.5 minutes
 
     def start(self):
@@ -65,9 +63,15 @@ class Notifier:
                 height, width, _ = frame.shape
                 minimap = config.capture.minimap['minimap']
 
+                # The screen turns black and other players show up when the map changes
+                if config.bot.hunter.map_may_change():
+                    if vision.is_black(frame):
+                        config.bot.hunter.leaving_map()
+                    time.sleep(0.05)
+                    continue
+
                 # Check for unexpected black screen
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                if np.count_nonzero(gray < 15) / height / width > self.room_change_threshold:
+                if vision.is_black(frame):
                     self._alert('siren', 'unexpected black screen')
 
                 # Check for elite warning

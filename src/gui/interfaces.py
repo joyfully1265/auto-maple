@@ -42,6 +42,31 @@ class KeyEntry(tk.Entry):
         self.bind('<KeyPress>', lambda _: on_key(kb.read_key()))
 
 
+class Info(tk.Label):
+    """An 'i' icon that shows TEXT in a tooltip while the mouse is over it."""
+
+    def __init__(self, parent, text, **kwargs):
+        super().__init__(parent, text='\u24d8', **kwargs)
+        self.text = text
+        self.tooltip = None
+        self.bind('<Enter>', self._show)
+        self.bind('<Leave>', self._hide)
+
+    def _show(self, _):
+        self._hide()
+        self.tooltip = tk.Toplevel(self)
+        self.tooltip.overrideredirect(True)
+        self.tooltip.attributes('-topmost', True)
+        self.tooltip.geometry(f'+{self.winfo_rootx()}+{self.winfo_rooty() + self.winfo_height()}')
+        tk.Label(self.tooltip, text=self.text, background='#ffffe0', relief=tk.SOLID, borderwidth=1,
+                 justify=tk.LEFT, padx=4, pady=2).pack()
+
+    def _hide(self, _=None):
+        if self.tooltip is not None:
+            self.tooltip.destroy()
+            self.tooltip = None
+
+
 class KeyBindings(LabelFrame):
     """Lets the user edit the key bindings of TARGET, except for the actions in HIDDEN."""
 

@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 from src.common import config, log, settings
-from src.gui import View, Settings, Log
+from src.gui import View, Settings, Quanah, Log
 
 
 class GUI:
@@ -26,6 +26,7 @@ class GUI:
 
         self.view = View(self.navigation)
         self.settings = Settings(self.navigation)
+        self.quanah = Quanah(self.navigation)
         if log.on:
             self.log = Log(self.navigation)
 

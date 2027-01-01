@@ -60,6 +60,7 @@ class Listener(Configurable):
 
         if not config.enabled:
             Listener.recalibrate_minimap()      # Recalibrate only when being enabled.
+            config.bot.hunter.reset()
             config.started_at = time.time()
 
         config.enabled = not config.enabled
