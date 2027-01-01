@@ -30,11 +30,25 @@ class Capture:
     displays the minimap in a pop-up window.
     """
 
-    def __init__(self):
-        """Initializes this Capture object's main thread."""
+    MAX_FPS = 200
+    IDLE_FPS = 30       # With d3dshot, while the bot is off
+    IDLE_DELAY = 5      # Seconds the bot has to be off for that, as it is briefly between maps
+
+    def __init__(self, use_d3dshot=False, fps=None):
+        """Initializes this Capture object's main thread.
+
+        :param use_d3dshot:     Capture with d3dshot instead of mss.
+        :param fps:             With d3dshot, capture at this rate except while
+                                rune_capture() is on
+                                (MAX_FPS), or while the bot is off (IDLE_FPS).
+                                None: always MAX_FPS.
+        """
 
         config.capture = self
 
+        self.use_d3dshot = use_d3dshot
+        self.use_mss = not use_d3dshot
+        self.fps = fps if use_d3dshot else None
         self.frame = None
         self.frame_time = 0  # time.time() when self.frame was taken
         self.minimap = {}
@@ -45,6 +59,11 @@ class Capture:
         self.minimap_ratio = 1
         self.minimap_sample = None
         self.minimap_rect = None  # ((left, top), (right, bottom)) inside the window
+        self.grabber = None
+        self.fast_reasons = set()  # What needs MAX_FPS now: "rune"
+        self.fast_lock = threading.Lock()
+        self.idle = False
+        self.active_at = time.time()  # When the capture last had a reason not to be idle
         self.sct = None
         self.window = {"left": 0, "top": 0, "width": 1366, "height": 768}
 
@@ -56,8 +75,59 @@ class Capture:
     def start(self):
         """Starts this Capture's thread."""
 
-        print('[~] Started video capture')
+        print(
+            "[~] Started video capture" + (" (mss)" if self.use_mss else " (d3dshot)")
+        )
         self.thread.start()
+
+    def rune_capture(self, on):
+        """
+        Switches d3dshot to MAX_FPS while a rune is being solved (spinning arrows need
+        it) and back to fps afterwards. Does nothing without --d3dshot --fps.
+        """
+
+        self._fast_capture("rune", on)
+
+    def _fast_capture(self, reason, on):
+        """
+        Captures at MAX_FPS until every REASON that was switched on is off again.
+        """
+
+        if self.fps is None or self.grabber is None:
+            return
+        with self.fast_lock:
+            if on:
+                self.fast_reasons.add(reason)
+            else:
+                self.fast_reasons.discard(reason)
+            self._apply_fps()
+
+    def _apply_fps(self):
+        """Switches d3dshot to the rate that is needed now. Call it with fast_lock held."""
+
+        if self.fast_reasons:
+            fps = self.MAX_FPS
+        elif self.idle:
+            fps = min(self.fps, self.IDLE_FPS)
+        else:
+            fps = self.fps
+        self.grabber.set_fps(fps)
+
+    def _update_idle(self):
+        """
+        Captures at IDLE_FPS once the bot has been off for IDLE_DELAY seconds, and at the full rate
+        again as soon as it is on. Recording a layout needs the full rate even if the bot is off.
+        """
+
+        if self.fps is None:
+            return
+        if config.enabled or (config.layout and config.routine.records_layout()):
+            self.active_at = time.time()
+        idle = time.time() - self.active_at > self.IDLE_DELAY
+        if idle != self.idle:
+            with self.fast_lock:
+                self.idle = idle
+                self._apply_fps()
 
     def _update_window(self):
         """Finds the game window and points the capture at it. Returns False if not found."""
@@ -69,6 +139,8 @@ class Capture:
         self.window["top"] = rect[1]
         self.window["width"] = rect[2] - rect[0]
         self.window["height"] = rect[3] - rect[1]
+        if not self.use_mss:
+            self.grabber.set_region(rect)
         return True
 
     def publish(self, position, found):
@@ -107,11 +179,16 @@ class Capture:
     def _main(self):
         """Constantly monitors the player's position and in-game events."""
 
-        import mss
-        import mss.windows
+        if self.use_mss:
+            import mss
+            import mss.windows
 
-        mss.windows.CAPTUREBLT = 0
-        self.sct = mss.mss()
+            mss.windows.CAPTUREBLT = 0
+            self.sct = mss.mss()
+        else:
+            from src.common.screen import D3DGrabber
+
+            self.grabber = D3DGrabber(target_fps=self.fps or self.MAX_FPS)
 
         warned = False
         while True:
@@ -127,7 +204,7 @@ class Capture:
             warned = False
 
             # Calibrate by finding the top-left and bottom-right corners of the minimap
-            self.frame = self.screenshot()
+            self.frame = self.screenshot(wait=True)
             if self.frame is None:
                 continue
             minimap_rect = self._find_minimap()
@@ -142,8 +219,11 @@ class Capture:
             self.calibrated = True
 
             while self.calibrated:
+                self._update_idle()
+
                 # Take screenshot
-                frame = self.screenshot()
+                # With d3dshot, only frames not yet processed (None until a new one)
+                frame = self.screenshot() if self.use_mss else self.grabber.new_frame()
                 if frame is None:
                     time.sleep(0.001)
                     continue
@@ -192,14 +272,19 @@ class Capture:
             return None  # The corners were matched out of order: it is hidden or covered
         return mm_tl, mm_br
 
-    def screenshot(self, delay=1):
+    def screenshot(self, wait=False, delay=1):
         """
         Returns the latest frame of the game window in BGR, or None.
+        :param wait:    Whether to wait for a frame if d3dshot has none yet.
         :param delay:   Seconds to back off after a capture error.
         """
 
         try:
-            return np.array(self.sct.grab(self.window))
+            if self.use_mss:
+                return np.array(self.sct.grab(self.window))
+            if wait:
+                return self.grabber.wait_frame()
+            return self.grabber.latest()
         except Exception:
             print(
                 f"[!] Error while taking screenshot, retrying in {delay} second"

@@ -21,6 +21,9 @@ dependencies = [
 pillow = [
     "Pillow",
 ]
+d3dshot = [
+    "typed-D3DShot; sys_platform == 'win32'",
+]
 usbloopback = [
     "usb_loopback @ git+https://github.com/joyfully1265/usb_loopback.git",
 ]

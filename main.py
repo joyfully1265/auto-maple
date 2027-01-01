@@ -11,6 +11,12 @@ from src.modules.gui import GUI
 
 
 parser = argparse.ArgumentParser()
+parser.add_argument('--d3dshot', action='store_true',
+                    help='Capture the screen with d3dshot instead of mss')
+parser.add_argument('--fps', type=int, default=Capture.MAX_FPS, metavar='FPS',
+                    help='With --d3dshot: capture at FPS (default: %(default)s), at '
+                         f'{Capture.MAX_FPS} while solving a rune, and at {Capture.IDLE_FPS} while the '
+                         'bot is off')
 parser.add_argument('--2pc', dest='two_pc', action='store_true',
                     help="Send keyboard and mouse input through usb_loopback (two PC's)")
 parser.add_argument('--hid-host', default=vkeys.HOST,
@@ -36,7 +42,7 @@ elif args.two_pc:
     vkeys.use_socket(args.hid_host, args.hid_port)
 
 bot = Bot()
-capture = Capture()
+capture = Capture(use_d3dshot=args.d3dshot, fps=args.fps)
 notifier = Notifier()
 listener = Listener()
 
