@@ -26,10 +26,9 @@ class Hunter:
 
     MINIMAP_DEBUG_DIR = os.path.join(config.DEBUG_DIR, 'minimap')
 
-    MAP_LOST = 1.5          # Seconds without the map's minimap after which it is looked for again
-    MAP_UNKNOWN = 15        # Seconds after which the character must be on some other map
+    MAP_UNKNOWN = 3         # Seconds without a known map on the minimap after which the bot stops
     FADE_TIMEOUT = 3        # How long to wait for the minimap's frame, as something may cover it
-    TIMER_MARGIN = 2        # Seconds before the end of the timer in which the map may change
+    MAP_CHANGE_TIMER_MARGIN = 5        # Seconds before the end of the timer in which the map may change
     TIMER_LOG_INTERVAL = 60     # Seconds between two lines about the timer in the log
 
     PORTAL_X, PORTAL_Y = 100, 2 * PIXEL     # From where to walk to a portal in short steps
@@ -53,13 +52,11 @@ class Hunter:
         """Forgets everything about the last run. Should be called when the bot is started."""
 
         self.map = None             # Where the character is, if that is a known map
-        self.checked = False        # Whether that was looked for in this run
-        self.last_match = 0         # When the minimap last showed self.map
-        self.mismatch = False       # Whether it did not the last time
-        self.layout_away = False    # Whether config.layout is empty, as the map was in doubt
-        self.fading_since = None    # Since when the screen fades in after a map change
-        self.was_elsewhere = False  # Whether the bot ran on a map that is not known
-        self.ends_at = None         # When the "Time Left" timer is over, as in time.time()
+        self.looked_for_map = False
+        self.minimap_mismatch_since = None  # Since when it shows no known map, or None
+        self.using_empty_layout = False
+        self.minimap_hidden_since = None
+        self.dungeon_end_time = None
         self.timer_logged = 0       # When the time left was last logged
         self.entering = False       # Whether the character is on the way back in
         self.tries = 0              # How often the current portal was tried
@@ -73,8 +70,8 @@ class Hunter:
     def map_may_change(self):
         """Returns whether the character is about to change maps, so that a black screen is fine."""
 
-        return self.entering or (self.ends_at is not None
-                                 and time.time() > self.ends_at - self.TIMER_MARGIN)
+        return self.entering or (self.dungeon_end_time is not None
+                                 and time.time() > self.dungeon_end_time - self.MAP_CHANGE_TIMER_MARGIN)
 
     def no_monsters_here(self):
         """
@@ -114,7 +111,7 @@ class Hunter:
         entering the map, or waits for a moment.
         """
 
-        if not self._find_map():
+        if not self._determine_current_map():
             return False
         if self._should_extract():
             self._extract()
@@ -122,20 +119,16 @@ class Hunter:
         if self.rest_time is not None:
             self._rest()
             return False
-        if self.map is None:
-            self.was_elsewhere = True
-            self._read_timer()
-            return True
         if self.map.spawns and not self._is_on_the_way(self.map):
             if self.entering:
-                self.entering, self.ends_at = False, None
+                self.entering, self.dungeon_end_time = False, None
                 print(f"[~] Entered '{self.map.name}'")
                 config.routine.restart()    # The summons are gone, so cast them first
             self._read_timer()
             return True
 
         # The character is outside, or in a map that the way leads through
-        portal = None if self.was_elsewhere else self._way_in()
+        portal = self._way_in()
         if portal is None:
             self._stop('The way back to the monsters is not known')
         elif self.tries >= self.ENTER_TRIES:
@@ -154,15 +147,15 @@ class Hunter:
         """
 
         return config.quanah_world and config.extract and self.map is not None \
-            and not self.map.spawns and self.ends_at is not None \
-            and time.time() > self.ends_at - self.TIMER_MARGIN
+            and not self.map.spawns and self.dungeon_end_time is not None \
+            and time.time() > self.dungeon_end_time - self.MAP_CHANGE_TIMER_MARGIN
 
     def _extract(self):
         """Extracts equipment in the laboratory, once each time the character was sent out."""
 
-        self.entering, self.ends_at = True, None
+        self.entering, self.dungeon_end_time = True, None
         went_back = self.extractor.run()
-        self.last_match, self.tries = time.time(), 0    # The map may still be loading
+        self.tries = 0
         if not went_back and config.enabled:
             self._stop('The character did not get back from the laboratory')
 
@@ -218,7 +211,7 @@ class Hunter:
 
         if self.map is not None and self.map.id == self.REST_MAP:
             if self.rest_ends_at is None:
-                self.entering, self.ends_at = False, None
+                self.entering, self.dungeon_end_time = False, None
                 self.rest_ends_at = time.time() + self.rest_time
                 log.timer('REST', 'starts, for {:g} s', self.rest_time)
                 print('[~] Resting')
@@ -315,12 +308,12 @@ class Hunter:
         left = vision.read_timer(config.capture.frame) if config.quanah_world else None
         if left is not None:
             now = time.time()
-            if self.ends_at is None or now - self.timer_logged >= self.TIMER_LOG_INTERVAL:
+            if self.dungeon_end_time is None or now - self.timer_logged >= self.TIMER_LOG_INTERVAL:
                 log.timer('MAP', '{} min {} s left', left // 60, left % 60)
                 self.timer_logged = now
-            if self.ends_at is None:
+            if self.dungeon_end_time is None:
                 print(f"[~] {left // 60} min {left % 60} sec left on this map")
-            self.ends_at = now + left
+            self.dungeon_end_time = now + left
 
     @staticmethod
     def _stop(reason):
@@ -367,62 +360,59 @@ class Hunter:
         return doors + [(place.portal(p.to_portal), m) for m in self.maps for p in m.portals
                         if p.to == place.id]
 
-    def _find_map(self):
-        """
-        Keeps self.map up to date. Returns False while that is not possible, which is until the
-        screen is no longer dark after a map change, or while something covers the minimap.
-        """
-
+    def _determine_current_map(self):
         now = time.time()
-        if self.checked:
-            # While the screen fades to black, the minimap still matches the map that is over
+        if self.looked_for_map:
             if vision.is_black(config.capture.frame):
-                self.fading_since = None
+                self.minimap_hidden_since = self.minimap_mismatch_since = None
                 time.sleep(0.05)
                 return False
-            if self.map is None:
-                # Whether an unknown map changed can only be told from the timer
-                if self.ends_at is None or now < self.ends_at:
-                    return True
-            elif self._still_on_map():
-                self.last_match, self.fading_since = now, None
-                if self.layout_away:        # Something only hid the map for a moment
+            if self._still_on_map():
+                self.minimap_hidden_since = None
+                if self.using_empty_layout:
                     self._use_layout_for(self.map)
                 return True
-            elif now - self.last_match < self.MAP_LOST:
-                time.sleep(0.05)
-                return False
 
         vkeys.release_all()
-        # The routine's Layout must not get to see another map
+        # Bot keeps adding to layout so swap it out in case this is another map.
         if config.layout is not None and config.layout.name:
             self.routine_layout = config.layout
-            log.decision('HUNTER', "the routine's platforms are put away")
-        config.layout, self.layout_away = Layout(''), True
-        if self.checked and not vision.shows_minimap_frame(config.capture.frame):
+        config.layout, self.using_empty_layout = Layout(''), True
+        if self.looked_for_map and not vision.shows_minimap_frame(config.capture.frame):
             # In a dark picture the minimap is easily found in the wrong place, and then the
             # character's position is wrong for as long as they are on this map
-            if self.fading_since is None:
-                self.fading_since = now
-            if now - self.fading_since < self.FADE_TIMEOUT:
+            if self.minimap_hidden_since is None:
+                self.minimap_hidden_since = now
+            if now - self.minimap_hidden_since < self.FADE_TIMEOUT:
                 time.sleep(0.05)
                 return False
-        self.fading_since = None
+        self.minimap_hidden_since = None
         config.listener.recalibrate_minimap()
         minimap = vision.crop(config.capture.frame, config.capture.minimap_rect)
-        found = next((m for m in self.maps if m.matches(minimap)), None)
-        if found is None and self.checked and now - self.last_match < self.MAP_UNKNOWN:
-            time.sleep(0.2)
-            return False            # Probably still loading
+        score, found = max(((m.score(minimap), m) for m in self.maps), key=lambda pair: pair[0])
+        if score < maps.MIN_SCORE:
+            if self.minimap_mismatch_since is None:
+                self.minimap_mismatch_since = now
+            if now - self.minimap_mismatch_since < self.MAP_UNKNOWN:
+                time.sleep(0.2)     # Probably still loading, or something covers the minimap
+            else:
+                self._stop_on_unknown_map(score)
+            return False
 
         self._use_layout_for(found)
         if found is not self.map:
             self.tries = 0
-            if found:
-                print(f"[~] The character is in '{found.name}'")
-        self.map, self.checked, self.last_match = found, True, time.time()
-        self.mismatch = False
+            print(f"[~] The character is in '{found.name}'")
+        self.map, self.looked_for_map, self.minimap_mismatch_since = found, True, None
         return True
+
+    def _stop_on_unknown_map(self, score):
+        """Stops the bot and says why. SCORE is how well the best known map matches the minimap."""
+
+        last = f", last on '{self.map.name}'" if self.map else ''
+        self._stop(f'Map not recognized for {self.MAP_UNKNOWN} s{last}, best score {score:.2f} '
+                   f'instead of {maps.MIN_SCORE:g}')
+        self._use_layout_for(None)
 
     def _use_layout_for(self, place):
         """
@@ -430,7 +420,7 @@ class Hunter:
         None on an unknown map.
         """
 
-        self.layout_away = False
+        self.using_empty_layout = False
         if self.routine_layout is not None and (
                 place is None or (place.spawns and not self._is_on_the_way(place))):
             config.layout = self.routine_layout
@@ -448,13 +438,16 @@ class Hunter:
         minimap = vision.crop(config.capture.frame, config.capture.minimap_rect)
         score = self.map.score(minimap)
         matches = score >= maps.MIN_SCORE
-        if log.on and not matches and not self.mismatch:
+        if log.on and not matches and self.minimap_mismatch_since is None:
             log.decision('HUNTER', "the minimap does not match '{}': {:.2f} instead of {:g}",
                          self.map.name, score, maps.MIN_SCORE)
             os.makedirs(self.MINIMAP_DEBUG_DIR, exist_ok=True)
             name = f"{time.strftime('%Y-%m-%d_%H-%M-%S')}_{score:.2f}.png"
             cv2.imwrite(os.path.join(self.MINIMAP_DEBUG_DIR, name), minimap[:, :, :3])
-        self.mismatch = not matches
+        if matches:
+            self.minimap_mismatch_since = None
+        elif self.minimap_mismatch_since is None:
+            self.minimap_mismatch_since = time.time()
         return matches
 
     def _use_layout_of_map(self):
