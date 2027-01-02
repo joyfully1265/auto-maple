@@ -181,9 +181,14 @@ class Capture(Configurable):
         self._log_player(position, found)
 
     def _log_player(self, position, found):
-        """Adds to the log when the player's marker goes missing from the minimap, and when it is back."""
+        """
+        Adds to the log when the player's marker goes missing from the minimap, and when it is back.
+        Only while the bot is enabled, as it does not matter otherwise.
+        """
 
-        if not found and self.lost_at is None:
+        if not config.enabled:
+            self.lost_at = None
+        elif not found and self.lost_at is None:
             self.lost_at = self.frame_time
             log.decision("MINIMAP", "player not found, last at {}", position)
         elif found and self.lost_at is not None:
