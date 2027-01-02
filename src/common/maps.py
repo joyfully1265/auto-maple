@@ -11,6 +11,7 @@ import os
 from collections import namedtuple
 
 import cv2
+import numpy as np
 from src.common import vision
 from src.routine.layout import Layout
 from src.routine.platforms import PIXEL
@@ -19,7 +20,7 @@ from src.routine.platforms import PIXEL
 MAPS_DIR = os.path.join('assets', 'maps')
 
 # How well the minimap has to match a map's picture. In recorded gameplay the right map scored at
-# least 0.74, also with damage numbers in front of it, and other maps at most 0.23
+# least 0.73, also with damage numbers behind it, and other maps at most 0.23
 MIN_SCORE = 0.6
 
 # How far the player's marker is above the floor they stand on, in minimap pixels
@@ -39,10 +40,13 @@ class Map:
             data = json.load(file)
         self.id, self.name = data['id'], data['name']
         self.center = data['center']
-        picture = cv2.imread(os.path.splitext(path)[0] + '.png')
+        picture = cv2.imread(os.path.splitext(path)[0] + '.png', cv2.IMREAD_UNCHANGED)
         self.height, self.width = picture.shape[:2]
         # The game cuts off the last row, and the frame's round corners cover some more
-        self.picture = cv2.cvtColor(picture[2:-3, 2:-2], cv2.COLOR_BGR2GRAY)
+        picture = picture[2:-3, 2:-2]
+        self.picture = cv2.cvtColor(picture[:, :, :3], cv2.COLOR_BGR2GRAY)
+        # The game shows through where the picture is transparent, so only the rest is compared
+        self.platform_mask = (picture[:, :, 3] > 0).astype(np.uint8)
 
         self.floors = [(*self._place(left, y), right + self.center[0])
                        for left, right, y in data['floors']]
@@ -75,7 +79,9 @@ class Map:
         minimap = vision.to_gray(minimap)
         if minimap.std() < 1:
             return 0            # A black screen, whose scores mean nothing
-        return cv2.matchTemplate(minimap, self.picture, cv2.TM_CCOEFF_NORMED).max()
+        scores = cv2.matchTemplate(minimap, self.picture, cv2.TM_CCOEFF_NORMED,
+                                   mask=self.platform_mask)
+        return np.nan_to_num(scores, nan=-1.0, posinf=-1.0).max()
 
     def layout(self):
         """Returns a Layout with all floors of this map, as if the player had walked everywhere."""
