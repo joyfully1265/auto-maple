@@ -409,7 +409,6 @@ class Attacker:
         keys = [getattr(config.bot.command_book.module.Key, skill.key) for skill in skills]
         now = time.time()
         self.busy_until = now + skills[0].time
-        Air.attacked = Air.attacked or Air.jumping
         for skill in skills:
             self.ready_at[skill.key] = now + skill.cooldown
         for key in keys:

@@ -496,7 +496,6 @@ class Air:
     """Keeps track of the current jump, if the command book calls jump_starts before its jumps."""
 
     jumping = False  # Whether the player jumped and has not been seen standing since
-    attacked = False  # Whether they attacked in mid-air, which can hold them up there
     takeoff = 0  # The height at which they stood before the jump
     landed = (0, 0)  # When wait_for_landing last saw them standing, and at which height
 
@@ -509,18 +508,20 @@ def jump_starts():
     """
 
     config.bot.attacker.hold()
-    Air.jumping, Air.attacked = True, False
+    Air.jumping = True
     Air.takeoff = config.player_pos[1]
 
 
-def wait_for_landing(duration=0.0):
+def wait_for_landing(duration=0.0, expected=None):
     """
     Waits for at least DURATION seconds, until the player is standing. A height that stays
-    the same is not enough, as that also happens at the top of a jump and during an attack
-    in mid-air. Above the height of the take-off, the player only counts as standing after
-    coming down onto a platform, or if the height stays the same for much longer. The
-    minimap can also stop updating for a moment during a fall, so the height has to be the
-    same in several new captures.
+    the same is not enough, as that also happens at the top of a jump. Above the height of
+    the take-off, the player only counts as standing after coming down onto a platform, or
+    if the height stays the same for much longer. An attack in mid-air does not change how
+    they fall. The minimap can also stop updating for a moment during a fall, so the height
+    has to be the same in several new captures. EXPECTED is the height on the minimap where they
+    should land, if that is not close to the top of the jump. They fall so fast there that the
+    height only stays the same once they stand. Climbing a rope is slower, but goes up.
     """
 
     config.bot.attacker.release()
@@ -537,12 +538,12 @@ def wait_for_landing(duration=0.0):
             y, moved, captures_at_height = height, now, 0
         if snapshot is not previous:
             captures_at_height += snapshot.found
-        if not Air.jumping or y > Air.takeoff + 1.5 * pixel:
+        if fell and expected is not None and abs(y - expected) < 1.5 * pixel:
+            still = 0.08
+        elif not Air.jumping or y > Air.takeoff + 1.5 * pixel:
             still = 0.15
         elif y >= Air.takeoff - 1.5 * pixel:
             still = 0.08
-        elif Air.attacked:
-            still = 0.5
         else:
             # Just past the top of a jump, the height stays the same for up to 0.13 seconds
             still = 0.18 if fell else 0.35
